@@ -684,7 +684,7 @@
   async function openAccelerometer(dev){
     const wait=ms=>new Promise(r=>setTimeout(r,ms));
     let last=null;
-    for(let attempt=1;attempt<=4;attempt++){
+    for(let attempt=1;attempt<=2;attempt++){
       try{
         const server=dev.gatt.connected?dev.gatt:await dev.gatt.connect();
         await wait(250); // let ChromeOS finish service discovery
@@ -694,7 +694,7 @@
         // Connected but the service is missing: firmware problem, retrying will not help.
         if(error?.name==='NotFoundError'&&dev.gatt.connected)throw error;
         try{if(dev.gatt.connected)dev.gatt.disconnect();}catch(_){}
-        if(attempt<4){showWarning(`마이크로비트 연결 재시도 중… (${attempt+1}/4)`);await wait(600*attempt);}
+        if(attempt<2){showWarning('마이크로비트 연결 재시도 중… (2/2)');await wait(800);}
       }
     }
     throw last;
@@ -743,8 +743,8 @@
       if(error && (picked || error.name!=='NotFoundError')){
         const detail=(error.message||String(error)).slice(0,180);
         showWarning(error.name==='NotFoundError'
-          ?'연결 실패: 이 마이크로비트에 Bluetooth 가속도 서비스가 없습니다. 안내된 HEX 펌웨어를 다시 넣어 주세요.\n'+detail
-          :'연결 실패: 마이크로비트 리셋 버튼을 누른 뒤 다시 연결해 보세요. 계속 안 되면 웨일북 설정 > 블루투스에서 기존 BBC micro:bit 항목을 삭제하고 다시 시도하세요.\n'+detail);
+          ?'연결 실패: 이 마이크로비트에 Bluetooth 가속도 서비스가 없습니다. 운영 패널의 "전용 HEX 받기" 파일을 마이크로비트에 넣어 주세요.\n'+detail
+          :'연결 실패: 마이크로비트 펌웨어가 "페어링 필요(MakeCode 기본값)"로 만들어지면 웨일북이 연결을 거부합니다. 운영 패널의 "전용 HEX 받기" 파일(페어링 불필요)을 USB로 MICROBIT 드라이브에 복사한 뒤, 웨일북 설정 > 블루투스에 BBC micro:bit 항목이 있으면 삭제하고 다시 연결하세요.\n'+detail);
       }
     }finally{isConnecting=false;connectionUi();setHeadline(game.state);}
   }
