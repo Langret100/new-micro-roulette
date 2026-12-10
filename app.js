@@ -708,7 +708,7 @@
       return;
     }
     if(!bluetoothAvailable){showWarning('블루투스 연결은 HTTPS의 Chrome/Edge에서 지원됩니다. 안드로이드 Chrome 또는 블루투스 지원 PC의 Chrome/Edge에서 열어 주세요. iPhone Safari는 지원하지 않습니다.');return;}
-    isConnecting=true;showWarning('');connectionUi();
+    isConnecting=true;showWarning('여러 대를 쓸 때: 마이크로비트 A 버튼을 누르면 나오는 이름과 같은 "BBC micro:bit [이름]"을 고르세요.');connectionUi();
     let picked=null;
     try{
       picked=await navigator.bluetooth.requestDevice({
@@ -740,6 +740,7 @@
       cleanupCharacteristic();stopBleWatchdog();
       if(picked?.gatt?.connected)picked.gatt.disconnect();
       if(picked===device)device=null;
+      if(!picked&&error?.name==='NotFoundError')showWarning('');
       if(error && (picked || error.name!=='NotFoundError')){
         const detail=(error.message||String(error)).slice(0,180);
         showWarning(error.name==='NotFoundError'
