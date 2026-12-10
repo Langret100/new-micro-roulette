@@ -91,7 +91,7 @@
         <div class="tool-buttons"><button id="testBtn" class="btn btn-secondary">🧪 가상 흔들기</button><button id="nextBtn" class="btn btn-outline">↻ 다음 참가자</button></div>
         <div class="duration-line"><label for="spinDuration">⏱ 최대 흔들기·드래그 시간</label><select id="spinDuration" aria-describedby="durationHelp"><option value="3">3초</option><option value="4" selected>4초 (기본)</option><option value="5">5초</option><option value="6">6초</option><option value="7">7초</option><option value="8">8초</option><option value="9">9초</option><option value="10">10초</option></select></div>
         <p id="durationHelp" class="duration-help">첫 1초는 숫자 없이 가속, 이어서 3·2·1. 변경 사항은 이 기기에 저장됩니다.</p>
-        <label class="switch-line"><input id="autoNext" type="checkbox" checked><span>당첨 8초 후 자동으로 다음 차례</span></label>
+        <label class="switch-line"><input id="autoNext" type="checkbox" checked><span>당첨 3초 후 자동으로 다음 차례</span></label>
         <div class="sound-line"><label class="switch-line"><input id="soundToggle" type="checkbox" checked><span>효과음</span></label><button id="soundTest" class="link-btn">▶ 효과음 10종 점검</button></div>
         <p id="soundDiagnostic" class="sound-diagnostic" role="status">효과음 준비 전 · 소리 점검 버튼을 눌러 확인</p>
         <label class="volume-line" for="volumeSlider"><span>🔊 음량</span><input type="range" min="0" max="100" value="65" step="5" id="volumeSlider"><b id="volumeValue">65%</b></label>
@@ -134,7 +134,7 @@
     <p id="resultDetails" class="result-details"></p>
     <div id="soldOutNote" class="sold-out-note" hidden>🎟 이 상품은 모두 소진되어 다음 회차부터 빠집니다!</div>
     <button id="overlayNext" class="btn btn-primary result-next">다음 참가자 ↻</button>
-    <small id="countdown">8초 후 자동 준비</small>
+    <small id="countdown">3초 후 자동 준비</small>
   </div>
 </div>
 

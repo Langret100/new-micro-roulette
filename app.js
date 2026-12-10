@@ -407,11 +407,11 @@
     $('countdown').hidden=!autoNext;
     $('overlayNext').textContent=bonus?'같은 참가자 다시 돌리기':'다음 참가자 ↻';
     if(!autoNext)return;
-    const seconds=bonus?5:8,deadline=Date.now()+seconds*1000;
+    const seconds=bonus?5:3,deadline=Date.now()+seconds*1000;
     countdownTimer=setInterval(()=>{
       $('countdown').textContent=bonus?`${Math.max(0,Math.ceil((deadline-Date.now())/1000))}초 후 같은 참가자 재도전`:`${Math.max(0,Math.ceil((deadline-Date.now())/1000))}초 후 자동으로 다음 차례`;
     },250);
-    $('countdown').textContent=bonus?'5초 후 같은 참가자 재도전':'8초 후 자동으로 다음 차례';
+    $('countdown').textContent=bonus?'5초 후 같은 참가자 재도전':'3초 후 자동으로 다음 차례';
     autoTimer=setTimeout(nextRound,seconds*1000);
   }
   // Fit the complete prize title into at most two centered lines. Prefer whitespace
@@ -681,6 +681,24 @@
     if(previous.removeEventListener)previous.removeEventListener('characteristicvaluechanged',onBleData);
     try{if(previous.stopNotifications)Promise.resolve(previous.stopNotifications()).catch(()=>{});}catch(_){}
   }
+  async function openAccelerometer(dev){
+    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+    let last=null;
+    for(let attempt=1;attempt<=4;attempt++){
+      try{
+        const server=dev.gatt.connected?dev.gatt:await dev.gatt.connect();
+        await wait(250); // let ChromeOS finish service discovery
+        return await server.getPrimaryService(SERVICE);
+      }catch(error){
+        last=error;
+        // Connected but the service is missing: firmware problem, retrying will not help.
+        if(error?.name==='NotFoundError'&&dev.gatt.connected)throw error;
+        try{if(dev.gatt.connected)dev.gatt.disconnect();}catch(_){}
+        if(attempt<4){showWarning(`마이크로비트 연결 재시도 중… (${attempt+1}/4)`);await wait(600*attempt);}
+      }
+    }
+    throw last;
+  }
   async function connectBluetooth(){
     if(isConnecting)return;
     audio.unlock();
@@ -703,9 +721,10 @@
       if(device&&device!==picked)device.removeEventListener('gattserverdisconnected',onDisconnected);
       device=picked;
       device.removeEventListener('gattserverdisconnected',onDisconnected);
-      device.addEventListener('gattserverdisconnected',onDisconnected);
-      const server=await device.gatt.connect();
-      const service=await server.getPrimaryService(SERVICE);
+      // Whalebook/ChromeOS often fails the first GATT connect with "Unknown error";
+      // retry before giving up. The disconnect listener is attached only after success.
+      const service=await openAccelerometer(device);
+      device.addEventListener('gattserverdisconnected',onDisconnected);showWarning('');
       const data=await service.getCharacteristic(DATA);
       try{
         const period=await service.getCharacteristic(PERIOD);
@@ -721,9 +740,11 @@
       cleanupCharacteristic();stopBleWatchdog();
       if(picked?.gatt?.connected)picked.gatt.disconnect();
       if(picked===device)device=null;
-      if(error && error.name!=='NotFoundError'){
+      if(error && (picked || error.name!=='NotFoundError')){
         const detail=(error.message||String(error)).slice(0,180);
-        showWarning('연결 실패: Bluetooth 가속도 서비스가 있는 펌웨어가 설치돼 있는지 확인하세요. 배터리를 다시 연결하고 시도해 보세요.\n'+detail);
+        showWarning(error.name==='NotFoundError'
+          ?'연결 실패: 이 마이크로비트에 Bluetooth 가속도 서비스가 없습니다. 안내된 HEX 펌웨어를 다시 넣어 주세요.\n'+detail
+          :'연결 실패: 마이크로비트 리셋 버튼을 누른 뒤 다시 연결해 보세요. 계속 안 되면 웨일북 설정 > 블루투스에서 기존 BBC micro:bit 항목을 삭제하고 다시 시도하세요.\n'+detail);
       }
     }finally{isConnecting=false;connectionUi();setHeadline(game.state);}
   }
