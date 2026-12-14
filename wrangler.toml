@@ -1,0 +1,18 @@
+# 캡슐 셰이크! 공유 재고 서버 (Cloudflare Workers + Durable Object)
+name = "micro-roulette"
+main = "src/worker.mjs"
+compatibility_date = "2025-09-01"
+
+# 룰렛 웹앱(정적 파일)을 같은 주소에서 함께 제공합니다.
+[assets]
+directory = "./public"
+binding = "ASSETS"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RouletteRoom"
+
+# 무료 요금제에서도 쓸 수 있는 SQLite 기반 Durable Object
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RouletteRoom"]

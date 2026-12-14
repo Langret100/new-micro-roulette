@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {WheelGame,winningIndex,TAU,chooseReward}=require('../roulette-core.js');
+const {WheelGame,winningIndex,TAU,chooseReward}=require('../public/roulette-core.js');
 for(const sign of [1,-1])for(let n=0;n<8;n++){
  const game=new WheelGame(4);game.angle=n*TAU/8;game.onChoose=()=>3;
  assert.equal(game.beginManual(0,100),true);
@@ -20,6 +20,6 @@ full.tick(.016,301);assert.equal(full.resultIndex,2);assert.equal(full.state,'re
 const cap=new WheelGame(4);assert.equal(cap.maxShakeMs,4000);cap.onChoose=()=>1;cap.beginManual(.1,0);
 for(let now=0;now<=6100;now+=20)cap.tick(.02,now);
 assert.equal(cap.state,'result','max manual play = 4s + 2s coast');
-const rewards=[{id:1,grade:1},{id:2,grade:2},{id:3,grade:3},{id:4,grade:4}];
-for(let i=0;i<1000;i++)assert.notEqual(chooseReward(rewards,100,()=>i/1000).grade,1);
+const rewards=[{id:1,grade:5},{id:2,grade:4},{id:3,grade:3},{id:4,grade:2},{id:5,grade:1}];
+for(let i=0;i<1000;i++)assert.notEqual(chooseReward(rewards,100,()=>i/1000,'grade').grade,5);
 console.log('PASS 16 low-speed drags coast 2s, top gauge 260ms, 4s cap, independent draw, red exclusion');

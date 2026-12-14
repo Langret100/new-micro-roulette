@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const {TAU, winningIndex, sanitizePrizes, ShakeDetector, WheelGame}=require('../roulette-core.js');
+const {TAU, winningIndex, sanitizePrizes, ShakeDetector, WheelGame}=require('../public/roulette-core.js');
 
 for(const n of [2,3,4,8,12,16]){
   const sector=TAU/n;
@@ -89,20 +89,21 @@ for(let i=8;i<80;i++){
 assert.equal(single.state,'result','single shake settles into a prize');
 console.log('PASS: one deliberate shake gets a result, independent of pointer timing');
 
-const {chooseReward,rewardTier}=require('../roulette-core.js');
-const rewards=[{id:'a',grade:1},{id:'b',grade:2},{id:'c',grade:3},{id:'d',grade:4}];
+const {chooseReward,rewardTier}=require('../public/roulette-core.js');
+// Grade 1 = best … 5 = lowest. 'grade' mode keeps the fixed per-grade odds.
+const rewards=[{id:'a',grade:5},{id:'b',grade:4},{id:'c',grade:3},{id:'d',grade:2},{id:'e',grade:1}];
 assert.deepEqual([0,25,46,67,86].map(rewardTier),[0,1,2,3,4]);
 for(let i=0;i<1000;i++){
- const chosen=chooseReward(rewards,100,()=>i/1000);
- assert.notEqual(chosen.grade,1,'red tier always excludes lowest while alternative stock exists');
+ const chosen=chooseReward(rewards,100,()=>i/1000,'grade');
+ assert.notEqual(chosen.grade,5,'red tier always excludes lowest while alternative stock exists');
 }
-assert.equal(chooseReward([rewards[0]],100).id,'a','sole remaining lowest grade is allowed');
+assert.equal(chooseReward([rewards[0]],100,Math.random,'grade').id,'a','sole remaining lowest grade is allowed');
 let low=0,high=0;
 for(let i=0;i<10000;i++){
- if(chooseReward(rewards,0,()=>i/10000).grade>=3)low++;
- if(chooseReward(rewards,90,()=>i/10000).grade>=3)high++;
+ if(chooseReward(rewards,0,()=>i/10000,'grade').grade<=2)low++;
+ if(chooseReward(rewards,90,()=>i/10000,'grade').grade<=2)high++;
 }
-assert.ok(high>low*3,`higher shaking leads to much higher rewards (${low},${high})`);
+assert.ok(high>low*3,`higher shaking leads to much better grades (${low},${high})`);
 const timed=new WheelGame(4);timed.sample(0,0,1,0);timed.state='spinning';timed.startedAt=100;
 timed.lastPacketAt=5100;timed.lastMotion=5100;timed.velocity=17;timed.angle=1;
 timed.peakPower=91;timed.onChoose=()=>2;

@@ -907,3 +907,17 @@ body::before,.wheel-section::before{background:none!important;opacity:0!importan
   #resultOverlay:not(.is-legendary) .result-next{min-height:34px;padding:6px 14px;margin:7px 0 3px}
   #resultOverlay:not(.is-legendary) #countdown{font-size:10px;margin:0!important}
 }
+
+/* ===== Shared-server version ===== */
+.connection-indicator.offline i{background:#ff9d5c;box-shadow:0 0 10px #ff9d5c}
+.connection-indicator.offline{color:#ffd9bd}
+.floating-dock .server-indicator{display:flex}
+.server-diagnostics{margin:2px 0 12px;padding:10px 12px;background:#132b3c77;border:1px solid #72c4e155;border-radius:12px;color:#e0f7fc;font-size:12px;line-height:1.6;overflow-wrap:anywhere}
+.server-form{display:grid;grid-template-columns:1fr 1fr;gap:9px 10px;margin-bottom:12px}
+.server-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#d0c5ef}
+.server-form label small{color:#a99cc9;font-size:11px}
+.server-form input{min-width:0;background:#180d37;color:#fff4d8;border:1px solid #7964a4;border-radius:8px;padding:8px 9px;font:inherit;font-size:13px}
+@media(max-width:580px){.server-form{grid-template-columns:1fr}}
+.history-item.mine b::after{content:' · 이 룰렛';font-weight:600;font-size:11px;color:#9fe9c9}
+.mode-line{display:flex;align-items:center;gap:10px;margin:6px 0 4px;font-size:14px;color:#ffeaba}
+.mode-line select{background:#180d37;color:#ffeaba;border:1px solid #7964a4;border-radius:8px;padding:7px 8px;font:inherit}

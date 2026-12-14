@@ -1,0 +1,14 @@
+{
+  "name": "micro-roulette-server",
+  "private": true,
+  "description": "캡슐 셰이크! 마이크로비트 룰렛 · 공유 재고 서버 버전",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node tests/run-all.mjs",
+    "test:live": "node tests/concurrency-live.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

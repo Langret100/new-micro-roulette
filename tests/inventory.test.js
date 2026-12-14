@@ -1,5 +1,5 @@
 const assert=require('node:assert/strict');
-const S=require('../inventory-core.js');
+const S=require('../public/inventory-core.js');
 const data=S.normalizeInventory([{id:'p-a',name:'인형',limit:2,issued:0},{id:'p-b',name:'사탕',limit:null,issued:0},{id:'p-c',name:'키링',limit:1,issued:1}]);
 assert.deepEqual(S.available(data).map(p=>p.name),['인형','사탕']);
 assert.equal(S.award(data,'p-a'),true);
@@ -30,6 +30,8 @@ const parsed=S.parseRewardText(gradeLines);
 assert.deepEqual(parsed.map(x=>x.grade),[1,3,4]);
 assert.equal(parsed[2].limit,null);
 assert.equal(S.parseRewardText('# 빈 명단\n\n').length,0);
-assert.throws(()=>S.parseRewardText('5|오류|1'));
+assert.throws(()=>S.parseRewardText('6|오류|1'));
+assert.equal(S.parseRewardText('5|핫팩 2개|200')[0].grade,5,'grade 5 (lowest) is valid');
+assert.equal(S.normalizeInventory([{name:'등급없음'}])[0].grade,5,'missing grade defaults to the lowest');
 assert.equal(S.parseRewardText(S.toRewardText(parsed)).length,3);
 console.log('PASS: graded reward TXT import/export / blank TXT / stock validation');

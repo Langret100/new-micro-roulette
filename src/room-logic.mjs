@@ -1,0 +1,177 @@
+// Pure shared-inventory rules for one roulette room. No Cloudflare APIs here,
+// so the same code runs inside the Durable Object and in node tests.
+// Every function mutates `state` synchronously; the Durable Object runs one
+// request at a time, so a draw is "pick + decrement" in one indivisible step.
+import Core from '../public/roulette-core.js';
+import Stock from '../public/inventory-core.js';
+
+const MAX_HISTORY = 1000;     // records kept on the server (a whole event)
+const SENT_HISTORY = 60;      // records sent to screens
+const MAX_RESULTS = 1500;     // remembered requestIds (retry-safe draws)
+const MAX_CANCELLED = 500;
+
+export class RoomError extends Error {
+  constructor(code, message, status = 400) { super(message); this.code = code; this.status = status; }
+}
+
+export function freshState() {
+  return {
+    version: 0, initialized: false, drawMode: 'stock', source: '',
+    inventory: [], history: [], results: [], cancelled: [], seq: 0, updatedAt: 0,
+  };
+}
+
+const text = (v, max) => String(v ?? '').trim().slice(0, max);
+const nowMs = () => Date.now();
+
+function touch(state) { state.version += 1; state.updatedAt = nowMs(); }
+
+function remember(list, item, max) { list.push(item); if (list.length > max) list.splice(0, list.length - max); }
+
+export function publicState(state, extra = {}) {
+  return {
+    version: state.version, initialized: state.initialized, drawMode: state.drawMode,
+    source: state.source, updatedAt: state.updatedAt,
+    inventory: state.inventory.map(row => ({ ...row })),
+    history: state.history.slice(0, SENT_HISTORY),
+    counts: Stock.counts(state.inventory),
+    ...extra,
+  };
+}
+
+function checkRequestId(id) {
+  const value = text(id, 80);
+  if (!/^[A-Za-z0-9_-]{8,80}$/.test(value)) throw new RoomError('bad-request', '요청 번호가 잘못되었습니다.');
+  return value;
+}
+
+/**
+ * Draw one prize for a spinning wheel.
+ * body: {requestId, peak, slotIds:[ids shown on that wheel], device, shakes, manual}
+ * Retrying with the same requestId returns the same prize (never a second one).
+ */
+export function draw(state, body, random) {
+  const requestId = checkRequestId(body?.requestId);
+  if (state.cancelled.includes(requestId)) return { ok: false, error: 'cancelled', message: '이미 취소된 회차입니다.' };
+  const previous = state.results.find(r => r.requestId === requestId);
+  if (previous) {
+    const row = state.inventory.find(r => r.id === previous.prizeId);
+    const record = state.history.find(r => r.id === previous.recordId)
+      || { id: previous.recordId, requestId, prizeId: previous.prizeId, prize: row ? row.name : '', grade: row ? row.grade : Core.GRADES };
+    return { ok: true, repeated: true, prizeId: previous.prizeId, record, soldOut: !!row && row.limit !== null && row.issued >= row.limit };
+  }
+  const slotIds = Array.isArray(body?.slotIds) ? body.slotIds.map(String).slice(0, Stock.MAX_ROWS) : [];
+  const available = Stock.available(state.inventory);
+  const pool = available.filter(row => slotIds.includes(row.id));
+  if (!pool.length) {
+    return available.length
+      ? { ok: false, error: 'stale', message: '다른 룰렛에서 상품이 바뀌었어요. 이번 회차는 무효이고, 다시 돌려 주세요.' }
+      : { ok: false, error: 'empty', message: '방금 남은 상품이 모두 나갔어요.' };
+  }
+  const peak = Core.clamp(Math.round(Number(body?.peak) || 0), 0, 100);
+  const chosen = Core.chooseReward(pool, peak, random, state.drawMode);
+  if (!Stock.award(state.inventory, chosen.id)) throw new RoomError('internal', '재고 차감에 실패했습니다.', 500);
+  state.seq += 1;
+  const record = {
+    id: 'r' + state.seq, requestId, prizeId: chosen.id, prize: chosen.name, grade: chosen.grade,
+    peak, device: text(body?.device, 24) || '이름 없음', time: nowMs(),
+    shakes: Core.clamp(Math.round(Number(body?.shakes) || 0), 0, 9999), manual: !!body?.manual,
+  };
+  state.history.unshift(record);
+  if (state.history.length > MAX_HISTORY) state.history.length = MAX_HISTORY;
+  remember(state.results, { requestId, recordId: record.id, prizeId: chosen.id }, MAX_RESULTS);
+  touch(state);
+  return { ok: true, prizeId: chosen.id, record, soldOut: chosen.limit !== null && chosen.issued >= chosen.limit };
+}
+
+function giveBack(state, record) {
+  const row = state.inventory.find(r => r.id === record.prizeId);
+  if (row && row.issued > 0) row.issued -= 1;
+  state.history = state.history.filter(r => r.id !== record.id);
+}
+
+/** A screen that never got its answer voids the round; any prize already taken is returned to stock. */
+export function cancel(state, body) {
+  const requestId = checkRequestId(body?.requestId);
+  if (!state.cancelled.includes(requestId)) remember(state.cancelled, requestId, MAX_CANCELLED);
+  const result = state.results.find(r => r.requestId === requestId);
+  const record = result && state.history.find(r => r.id === result.recordId);
+  if (record) { giveBack(state, record); touch(state); return { ok: true, reverted: true, prize: record.prize }; }
+  return { ok: true, reverted: false };
+}
+
+/** Operator undo of one specific win. */
+export function undo(state, body) {
+  const record = state.history.find(r => r.id === String(body?.recordId || ''));
+  if (!record) throw new RoomError('not-found', '그 당첨 기록을 찾을 수 없어요. 이미 취소되었을 수 있어요.', 404);
+  giveBack(state, record);
+  touch(state);
+  return { ok: true, prize: record.prize };
+}
+
+function setMode(state, mode) {
+  if (mode === undefined) return;
+  if (!Core.DRAW_MODES.includes(mode)) throw new RoomError('bad-request', '추첨 방식이 잘못되었습니다.');
+  state.drawMode = mode;
+}
+
+/**
+ * Save the operator editor. Each row carries baseIssued = the issued count the
+ * editor showed when it opened; prizes drawn by other roulettes meanwhile are
+ * added on top, so saving never erases their draws.
+ */
+export function saveInventory(state, body) {
+  const rows = Array.isArray(body?.rows) ? body.rows : null;
+  if (!rows) throw new RoomError('bad-request', '상품 목록이 없습니다.');
+  let normalized;
+  try { normalized = Stock.normalizeInventory(rows); } catch (e) { throw new RoomError('invalid', e.message); }
+  normalized.forEach((row, i) => {
+    const base = Number(rows[i]?.baseIssued);
+    const current = state.inventory.find(r => r.id === row.id);
+    if (current && Number.isInteger(base) && base >= 0) {
+      row.issued = Math.min(Stock.MAX_STOCK, Math.max(0, row.issued + (current.issued - base)));
+    }
+  });
+  state.inventory = normalized;
+  setMode(state, body?.drawMode);
+  state.source = text(body?.source, 40) || '운영자 수정';
+  state.initialized = true;
+  touch(state);
+  return { ok: true };
+}
+
+/** Restore a backup file: replaces stock and clears history. */
+export function replaceAll(state, body) {
+  let normalized;
+  try { normalized = Stock.normalizeInventory(body?.inventory); } catch (e) { throw new RoomError('invalid', e.message); }
+  state.inventory = normalized;
+  state.history = [];
+  setMode(state, body?.drawMode);
+  state.source = text(body?.source, 40) || '백업 불러오기';
+  state.initialized = true;
+  touch(state);
+  return { ok: true };
+}
+
+/** First screen to open an empty room seeds it from 보상명단.txt — only once. */
+export function initialize(state, body) {
+  if (state.initialized) return { ok: false, error: 'already', message: '이미 명단이 있는 방입니다.' };
+  let normalized;
+  try { normalized = Stock.normalizeInventory(body?.rows); } catch (e) { throw new RoomError('invalid', e.message); }
+  state.inventory = normalized;
+  state.source = text(body?.source, 40) || '기본 TXT';
+  state.initialized = true;
+  touch(state);
+  return { ok: true };
+}
+
+export function clearHistory(state) {
+  state.history = [];
+  touch(state);
+  return { ok: true };
+}
+
+/** Whole event record (for the CSV download in the operator panel). */
+export function fullHistory(state) {
+  return { ok: true, history: state.history.slice() };
+}

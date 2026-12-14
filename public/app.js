@@ -1,31 +1,26 @@
-/* Capsule Shake! Runs locally. BLE provides motion; no server, analytics, or network libraries. */
+/* Capsule Shake! (shared-stock server version). BLE provides motion; prizes and stock live on
+   one Cloudflare Durable Object per room, so 5–8 roulettes share them and never over-issue. */
 (() => {
   'use strict';
-  const {TAU,clamp,wrap,winningIndex,WheelGame} = window.RouletteCore;
+  const {TAU,clamp,wrap,winningIndex,WheelGame,PENDING} = window.RouletteCore;
   const secureRandom=()=>{if(crypto?.getRandomValues){const a=new Uint32Array(1);crypto.getRandomValues(a);return a[0]/4294967296;}return Math.random();};
   const Stock = window.CapsuleInventory;
   const SERVICE = 'e95d0753-251d-470a-a062-fa1922dfa9a8';
   const DATA = 'e95dca4b-251d-470a-a062-fa1922dfa9a8';
   const PERIOD = 'e95dfb24-251d-470a-a062-fa1922dfa9a8';
-  const DEFAULTS = ['반짝 스티커','미니 노트','젤리','캐릭터 연필','키링','초콜릿','깜짝 선물','한 번 더'];
-  const GRADE_NAMES=['','일반','고급','희귀','전설'];
+  // Fallback when 보상명단.txt cannot be read. Grade 1 = best, 5 = lowest.
+  const DEFAULT_ROWS = [{grade:1,name:'크리스마스 키캡(3세트)',limit:150},{grade:2,name:'크리스마스 말랑이',limit:140},{grade:3,name:'카카오프렌즈 연습장',limit:120},{grade:4,name:'랜덤과자',limit:154},{grade:5,name:'핫팩 2개',limit:200}];
+  const GRADE_NAMES=['','1등급','2등급','3등급','4등급','5등급'];
+  const GRADE_LABELS=['','1등급 (최상)','2등급','3등급','4등급','5등급 (최하)'];
+  const MODE_LABELS={stock:'남은 수량 비례',grade:'등급 확률 고정'};
   const SOUND_FILES=['start','shake','tick','boost','reveal','win','soldout','brake','countdown','legendary'];
   const COLORS=['#8760EA','#FF82B8','#FFCD60','#45D5CD','#AD78EF','#FF9882','#63C7F9','#B3DE76','#F6B75B','#C38BF7','#5CCCA2','#E994C8','#90A8FE','#EEC267','#6ED8E1','#FB9393'];
   const $=id=>document.getElementById(id);
   let storageError=false;
   function load(key, fallback){try{let v=localStorage.getItem(key);return v===null?fallback:JSON.parse(v);}catch(_){return fallback;}}
-  function save(key,data){try{localStorage.setItem(key,JSON.stringify(data));}catch(_){storageError=true;showWarning('⚠ 브라우저 저장이 차단되어 지급 수량이 새로고침 후 사라질 수 있습니다. 브라우저 저장소를 허용해 주세요.');}}
-  const hasNew=load('capsule-inventory-v2',null);
-  const oldNames=load('capsule-prizes',null);
-  let inventory;
-  try{inventory=Stock.normalizeInventory(hasNew!==null?hasNew:(Array.isArray(oldNames)?Stock.fromNames(oldNames):[]));}
-  catch(_){inventory=[];}
-  // First visit reads the bundled editable rewards.txt; a locally saved list always wins.
-  const shouldLoadBundled=hasNew===null&&!Array.isArray(oldNames);
-  if(!shouldLoadBundled)try{localStorage.setItem('capsule-inventory-v2',JSON.stringify(inventory));}catch(_){storageError=true;}
-  let history=load('capsule-history',[]);
-  if(!Array.isArray(history))history=[];
-  history=history.filter(x=>x && typeof x.prize==='string' && Number.isFinite(x.time)).slice(0,100);
+  function save(key,data){try{localStorage.setItem(key,JSON.stringify(data));}catch(_){storageError=true;showWarning('⚠ 브라우저 저장이 차단되어 이 기기 설정(방 코드·접속 키 등)이 새로고침 후 사라질 수 있습니다. 브라우저 저장소를 허용해 주세요.');}}
+  // Prizes, stock and history come from the shared server (see Shared below).
+  let inventory=[],history=[],drawMode='stock',serverVersion=-1,serverScreens=0;
   let autoNext=load('capsule-auto',true)!==false;
   const readDuration=v=>Number.isInteger(Number(v))&&Number(v)>=3&&Number(v)<=10?Number(v):4;
   let spinDurationSec=readDuration(load('capsule-spin-duration',4));
@@ -39,9 +34,9 @@
   let blePackets=0,bleLastPacketAt=0,bleRateAt=0,bleRateCount=0,bleRate=0,bleWatchdog=null,bleStreamWarned=false;
   let autoTimer=null,countdownTimer=null,stingerTimer=null,legendTimer=null,lastFrameAt=performance.now(),lastDrawAngle=NaN,lastUiAt=-Infinity;
   let lastPointed=-1,lastTickAt=0,lastPlayedShake=0,lastPowerTier=0,lastPowerMessage=0,revealed=false;
-  let pendingReveal=false,bonusQueued=false,bonusRound=false;
+  let pendingReveal=false,bonusQueued=false,bonusRound=false,drawInFlight=null,lastDraw=null;
   let manualPointer=null;
-  let rewardSource=shouldLoadBundled?'기본 TXT 확인 중':'이 기기의 저장 목록';
+  let rewardSource='서버에서 불러오는 중';
   let bluetoothAvailable=!!(navigator.bluetooth && window.isSecureContext);
   const canvas=$('wheelCanvas'),ctx=canvas.getContext('2d');
   let canvasSize=0,dpr=1;
@@ -133,6 +128,219 @@
     $('warning').textContent=message;$('warning').hidden=!message;
     $('stageToast').textContent=message;$('stageToast').hidden=!message;
   }
+  // ===== Shared stock server =====
+  // Settings live on each Whalebook. A link like  https://…/?room=main#key=XXXX  fills them in once.
+  const Shared=(()=>{
+    const params=new URLSearchParams(location.search);
+    const hash=new URLSearchParams(location.hash.replace(/^#/,''));
+    const cleanRoom=v=>String(v||'').trim().toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,32);
+    if(params.get('room'))save('roulette-room',cleanRoom(params.get('room')));
+    if(hash.get('key'))save('roulette-key',hash.get('key'));
+    if(hash.get('room'))save('roulette-room',cleanRoom(hash.get('room')));
+    if(params.get('server'))save('roulette-server',params.get('server'));
+    if(params.get('device'))save('roulette-device',String(params.get('device')).slice(0,24));
+    if(location.hash){try{window.history.replaceState(null,'',location.pathname+location.search);}catch(_){}}
+    const cfg={
+      room:cleanRoom(load('roulette-room','main'))||'main',
+      key:String(load('roulette-key','')||''),
+      server:String(load('roulette-server','')||'').trim().replace(/\/+$/,''),
+      device:String(load('roulette-device','')||'')
+    };
+    if(!cfg.device){cfg.device='룰렛-'+Math.random().toString(36).slice(2,6).toUpperCase();save('roulette-device',cfg.device);}
+    let ws=null,wsOpen=false,wsTimer=null,pingTimer=null,pollTimer=null,lastMessageAt=0,lastHttpOkAt=0,retry=0,stateLoaded=false;
+    let lastError='',seeding=false,generation=0;
+    const base=()=>(cfg.server||location.origin)+'/api/rooms/'+encodeURIComponent(cfg.room);
+    const ready=()=>stateLoaded&&!!cfg.key&&(wsOpen||performance.now()-lastHttpOkAt<7000);
+    function statusText(){
+      if(!cfg.key)return '접속 키 필요';
+      if(ready())return `서버 연결됨 · 방 ${cfg.room}`+(serverScreens?` · ${serverScreens}대`:'');
+      return lastError||'서버 연결 중…';
+    }
+    function renderStatus(){
+      const on=ready();
+      $('serverState').classList.toggle('connected',on);
+      $('serverState').classList.toggle('offline',!on);
+      $('serverState').querySelector('span').textContent=statusText();
+      $('serverDiagnostics').textContent=on
+        ?`✓ ${statusText()} · 이 기기: ${cfg.device} · 추첨 방식: ${MODE_LABELS[drawMode]||drawMode}`
+        :`⚠ ${statusText()} · 연결이 돌아올 때까지 실제 추첨은 멈춰요(연습 회차는 가능).`;
+      $('undoLast').disabled=!on||!myLastRecord();
+      $('clearHistory').disabled=!on;
+    }
+    async function request(path,{method='GET',body,timeoutMs=3500}={}){
+      const controller=new AbortController();
+      const timer=setTimeout(()=>controller.abort(),timeoutMs);
+      try{
+        const response=await fetch(base()+'/'+path,{method,signal:controller.signal,cache:'no-store',
+          headers:{'Content-Type':'application/json','X-Roulette-Key':cfg.key},body:body===undefined?undefined:JSON.stringify(body)});
+        let data=null;try{data=await response.json();}catch(_){}
+        if(!response.ok){
+          const error=new Error(data?.message||('서버 오류 '+response.status));
+          error.status=response.status;error.code=data?.error;error.data=data;throw error;
+        }
+        lastHttpOkAt=performance.now();
+        if(data?.state)applyServerState(data.state);
+        return data;
+      }catch(error){
+        if(error.name==='AbortError'){const e=new Error('서버 응답 시간 초과');e.status=0;throw e;}
+        if(error.status===undefined)error.status=0;
+        if(error.status===401||error.status===503){lastError=error.message;renderStatus();}
+        throw error;
+      }finally{clearTimeout(timer);}
+    }
+    function scheduleReconnect(){
+      clearTimeout(wsTimer);
+      const delay=Math.min(8000,700*Math.pow(1.6,retry++));
+      wsTimer=setTimeout(connect,delay);
+    }
+    function startPolling(){
+      if(pollTimer!==null)return;
+      pollTimer=setInterval(async()=>{
+        if(wsOpen||!cfg.key)return;
+        try{await request('state');lastError='';flushCancels();}catch(e){if(e.status===0)lastError='서버에 연결할 수 없어요';}
+        renderStatus();onConnectionChange();
+      },3000);
+    }
+    function connect(){
+      const gen=++generation;
+      clearTimeout(wsTimer);clearInterval(pingTimer);
+      if(ws){try{ws.onclose=null;ws.close();}catch(_){}ws=null;}
+      wsOpen=false;renderStatus();
+      if(!cfg.key){lastError='접속 키 필요';renderStatus();onConnectionChange();return;}
+      startPolling();
+      let socket;
+      try{socket=new WebSocket(base().replace(/^http/,'ws')+'/ws?key='+encodeURIComponent(cfg.key));}
+      catch(_){lastError='서버 주소를 확인해 주세요';renderStatus();scheduleReconnect();return;}
+      ws=socket;
+      socket.onopen=()=>{if(gen!==generation)return;wsOpen=true;retry=0;lastError='';lastMessageAt=performance.now();
+        pingTimer=setInterval(()=>{
+          if(performance.now()-lastMessageAt>40000){try{socket.close();}catch(_){}return;}
+          try{socket.send('ping');}catch(_){}
+        },15000);
+        renderStatus();onConnectionChange();flushCancels();};
+      socket.onmessage=event=>{
+        if(gen!==generation)return;
+        lastMessageAt=performance.now();
+        if(event.data==='pong')return;
+        try{const msg=JSON.parse(event.data);if(msg.type==='state')applyServerState(msg.state);}catch(_){}
+      };
+      socket.onclose=()=>{
+        if(gen!==generation)return;
+        const was=wsOpen;wsOpen=false;clearInterval(pingTimer);
+        if(!was&&!stateLoaded)request('state').catch(e=>{lastError=e.status===401?e.message:'서버에 연결할 수 없어요';renderStatus();});
+        renderStatus();onConnectionChange();scheduleReconnect();
+      };
+      socket.onerror=()=>{};
+    }
+    // Rounds whose answer never arrived are voided on the server once it is reachable again.
+    const pendingCancels=()=>{const list=load('roulette-pending-cancels',[]);return Array.isArray(list)?list:[];};
+    function queueCancel(requestId){const list=pendingCancels();if(!list.includes(requestId))list.push(requestId);save('roulette-pending-cancels',list.slice(-50));}
+    let flushing=false;
+    async function flushCancels(){
+      if(flushing)return;flushing=true;
+      try{
+        for(const requestId of pendingCancels()){
+          try{
+            const result=await request('cancel',{method:'POST',body:{requestId}});
+            save('roulette-pending-cancels',pendingCancels().filter(x=>x!==requestId));
+            if(result?.reverted)showWarning(`연결이 끊겼던 회차의 '${result.prize}' 지급을 서버에서 되돌렸어요(재고 1개 복구).`);
+          }catch(e){if(e.status===0)break;save('roulette-pending-cancels',pendingCancels().filter(x=>x!==requestId));}
+        }
+      }finally{flushing=false;}
+    }
+    async function seedIfEmpty(state){
+      if(state.initialized||seeding)return;
+      seeding=true;
+      try{
+        let rows;
+        try{
+          const response=await fetch('./보상명단.txt',{cache:'no-store'});
+          if(!response.ok)throw new Error('HTTP '+response.status);
+          rows=Stock.parseRewardText(await response.text());
+        }catch(_){rows=Stock.normalizeInventory(DEFAULT_ROWS.map(r=>({...r,issued:0})));}
+        await request('init',{method:'POST',body:{rows,source:'기본 명단(보상명단.txt)'}});
+      }catch(_){}finally{seeding=false;}
+    }
+    function markLoaded(state){stateLoaded=true;seedIfEmpty(state);}
+    function updateConfig(next){
+      Object.assign(cfg,next);cfg.room=cleanRoom(cfg.room)||'main';
+      save('roulette-room',cfg.room);save('roulette-key',cfg.key);save('roulette-server',cfg.server);save('roulette-device',cfg.device);
+      stateLoaded=false;serverVersion=-1;lastError='';retry=0;connect();
+    }
+    function shareLink(){
+      const origin=cfg.server&&cfg.server!==location.origin?location.origin+location.pathname+'?server='+encodeURIComponent(cfg.server)+'&room=':location.origin+location.pathname+'?room=';
+      return origin+encodeURIComponent(cfg.room)+'#key='+encodeURIComponent(cfg.key);
+    }
+    return {cfg,request,connect,ready,renderStatus,queueCancel,flushCancels,markLoaded,updateConfig,shareLink};
+  })();
+  function myLastRecord(){return history.find(r=>r.device===Shared.cfg.device)||null;}
+  function onConnectionChange(){
+    if(game.state==='ready'&&!pendingReveal&&!isTesting)setHeadline('ready');
+  }
+  function slotsFor(bonus){
+    let slots=Stock.available(inventory).filter(item=>!bonus||item.name.trim()!=='한 번 더');
+    if(bonus&&!slots.length)slots=Stock.available(inventory);
+    return slots;
+  }
+  const slotKey=list=>list.map(r=>r.id+'|'+r.name+'|'+r.grade).join(',');
+  function applyServerState(state){
+    if(!state||!Array.isArray(state.inventory))return;
+    if(state.version<serverVersion)return; // out-of-order message
+    serverVersion=state.version;
+    try{inventory=Stock.normalizeInventory(state.inventory);}catch(_){inventory=[];}
+    history=Array.isArray(state.history)?state.history:[];
+    drawMode=state.drawMode==='grade'?'grade':'stock';
+    serverScreens=Number(state.screens)||0;
+    rewardSource=state.initialized?`공유 서버 · ${state.source||'명단'} · ${MODE_LABELS[drawMode]}`:'공유 서버 · 기본 명단 준비 중';
+    Shared.markLoaded(state);
+    renderPrizes();renderHistory();Shared.renderStatus();
+    // Between rounds, the wheel follows the shared stock (e.g. another roulette took the last one).
+    const idle=game.state==='ready'&&!pendingReveal&&!isTesting&&!drawInFlight&&$('editOverlay').hidden&&!(manualPointer&&manualPointer.active);
+    if(idle){
+      const next=slotsFor(bonusRound);
+      if(slotKey(next)!==slotKey(roundSlots)){
+        const angle=game.angle;roundSlots=next;game.reset(Math.max(1,roundSlots.length));game.angle=angle;
+        drawWheel();
+        showWarning(!roundSlots.length?'모든 경품이 소진되었습니다. 운영 → 상품·재고 관리에서 수량을 추가하세요.':'');
+      }
+      setHeadline('ready');
+    }
+  }
+  function newRequestId(){
+    const bytes=new Uint8Array(12);crypto.getRandomValues(bytes);
+    return 'q'+Date.now().toString(36)+Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  // Ask the server for this round's prize. Retries reuse the same requestId, so a retry can
+  // never take a second prize. If no answer arrives, the round is voided everywhere.
+  async function requestServerDraw(){
+    const requestId=newRequestId(),slots=roundSlots.slice(),deadline=performance.now()+9000;
+    const token={requestId};drawInFlight=token;
+    const body={requestId,peak:game.peakPower,slotIds:slots.map(r=>r.id),device:Shared.cfg.device,shakes:game.roundShakes,manual:game.manual};
+    let result=null,fatal=null;
+    while(!result&&!fatal&&performance.now()<deadline){
+      try{result=await Shared.request('draw',{method:'POST',body,timeoutMs:Math.max(800,Math.min(3500,deadline-performance.now()))});}
+      catch(error){
+        if(error.status>=400&&error.status<500)fatal=error;
+        else await new Promise(r=>setTimeout(r,500));
+      }
+    }
+    if(drawInFlight!==token)return;
+    drawInFlight=null;
+    if(result&&result.ok){
+      const index=slots.findIndex(r=>r.id===result.prizeId);
+      if(index>=0&&game.resolveChoice(index,performance.now())){lastDraw={...result,requestId};return;}
+      // Should not happen: the server only picks from this wheel's slots. Void to be safe.
+      Shared.queueCancel(requestId);Shared.flushCancels();
+      game.cancelChoice();nextRound();showWarning('룰렛 화면과 서버 결과가 맞지 않아 이번 회차를 취소했어요. 상품은 지급되지 않았어요.');
+      return;
+    }
+    game.cancelChoice();
+    if(result&&!result.ok){nextRound();showWarning(result.message||'이번 회차는 무효예요. 다시 돌려 주세요.');return;}
+    if(fatal){nextRound();showWarning('서버가 추첨을 거절했어요: '+fatal.message);return;}
+    Shared.queueCancel(requestId);Shared.flushCancels(); // retried again on reconnect if this fails
+    nextRound();
+    showWarning('서버 응답이 없어 이번 회차는 무효예요. 상품은 지급되지 않았어요. 연결이 돌아오면 다시 흔들어 주세요.');
+  }
   function setOperator(open){
     presentation=!open;
     document.body.classList.toggle('presentation-mode',presentation);
@@ -179,6 +387,10 @@
       $('mainTitle').innerHTML='더 흔들면 <em>더 빠르게!</em>';
       $('hint').textContent='흔드는 힘이 룰렛을 움직여요!';
       $('stageStatus').textContent='🎡 첫 1초는 자유롭게! 이후 3·2·1 카운트다운!';
+    }else if(phase==='ready'&&!Shared.ready()){
+      $('mainTitle').innerHTML='공유 서버에 <em>연결 중…</em>';
+      $('hint').textContent=Shared.cfg.key?'인터넷 연결을 확인해 주세요. 연결되면 바로 시작해요.':'운영 → 공유 서버에서 접속 키를 넣어 주세요.';
+      $('stageStatus').textContent='⏳ 서버와 연결되면 추첨을 시작할 수 있어요.';
     }else if(!roundSlots.length){
       $('mainTitle').innerHTML='오늘의 상품 <em>모두 소진!</em>';
       $('hint').textContent='운영 도구에서 상품 수량을 추가해 주세요.';
@@ -212,7 +424,7 @@
       elt.title=active?item.name+' · '+(item.limit===null?'수량 무제한':`남은 ${item.limit-item.issued}개`):`${item.name} · 소진 완료`;
       const left=document.createElement('span');left.className='prize-name';
       const swatch=document.createElement('i');swatch.style.background=COLORS[i%COLORS.length];
-      const label=document.createElement('span');label.textContent=`[${GRADE_NAMES[item.grade||1]}] ${item.name}`;
+      const label=document.createElement('span');label.textContent=`[${GRADE_NAMES[item.grade||5]}] ${item.name}`;
       left.append(swatch,label);
       const number=document.createElement('b');number.textContent=active?(item.limit===null?'∞':`${item.limit-item.issued}개`):'품절';
       elt.append(left,number);fragment.appendChild(elt);
@@ -220,14 +432,16 @@
     $('prizePills').append(fragment);
   }
   function renderHistory(){
-    $('resultCount').textContent=history.length?`${history.length}회`:'';
-    $('undoLast').disabled=!history.length || !inventory.some(p=>p.id===history[0]?.id&&p.issued>0);
+    const total=Stock.counts(inventory).issued;
+    $('resultCount').textContent=total?`전체 ${total}회`:'';
+    $('undoLast').disabled=!Shared.ready()||!myLastRecord();
     const frag=document.createDocumentFragment();
     if(!history.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='첫 번째 행운을 기다리는 중 ✨';frag.append(empty);}
     history.slice(0,10).forEach(x=>{
       const line=document.createElement('div');line.className='history-item';
       const label=document.createElement('b');label.textContent=`🎁 ${x.prize}`;
-      const t=document.createElement('span');t.textContent=new Date(x.time).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
+      const t=document.createElement('span');t.textContent=`${x.device||''} · `+new Date(x.time).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'});
+      if(x.device===Shared.cfg.device)line.classList.add('mine');
       line.append(label,t);frag.append(line);
     });
     $('history').replaceChildren(frag);
@@ -362,26 +576,31 @@
   function cancelTimers(){if(autoTimer!==null)clearTimeout(autoTimer);autoTimer=null;if(countdownTimer!==null)clearInterval(countdownTimer);countdownTimer=null;if(stingerTimer!==null)clearTimeout(stingerTimer);stingerTimer=null;if(legendTimer!==null)clearTimeout(legendTimer);legendTimer=null;}
   function clearTest(){if(testTimer!==null)clearInterval(testTimer);testTimer=null;isTesting=false;$('testBtn').disabled=!roundSlots.length;}
   function nextRound(){
-    if(pendingReveal)return;
+    if(pendingReveal||drawInFlight)return;
     $('nextBtn').disabled=false;
     cancelTimers();clearTest();manualPointer=null;$('resultOverlay').hidden=true;
     $('resultOverlay').classList.remove('is-legendary','legend-intro','legend-revealed');$('legendSequence').hidden=true;
     bonusRound=bonusQueued;
     bonusQueued=false;
-    roundSlots=Stock.available(inventory).filter(item=>!bonusRound||item.name.trim()!=='한 번 더');
-    if(bonusRound && !roundSlots.length){bonusRound=false;roundSlots=Stock.available(inventory);}
+    roundSlots=slotsFor(bonusRound);
+    if(bonusRound && !roundSlots.some(item=>item.name.trim()!=='한 번 더'))bonusRound=false;
     game.reset(Math.max(1,roundSlots.length));
-    game.decelMs=260;
+    game.decelMs=260;lastDraw=null;
     game.onChoose=peak=>{
-      const selected=window.RouletteCore.chooseReward(roundSlots,peak,secureRandom);
-      return roundSlots.findIndex(row=>row.id===selected.id);
+      if(demoRound){
+        // Practice rounds stay on this device and never touch the shared stock.
+        const selected=window.RouletteCore.chooseReward(roundSlots,peak,secureRandom,drawMode);
+        return roundSlots.findIndex(row=>row.id===selected.id);
+      }
+      requestServerDraw();
+      return PENDING;
     };
     // Public starting position is randomized BEFORE the player shakes, never after a prize is picked.
     game.angle=secureRandom()*TAU;
     demoRound=false;revealed=false;lastPlayedShake=0;lastPowerTier=0;lastPowerMessage=0;lastPointed=-1;lastCountdownSecond=null;
     $('wheelStage').classList.remove('is-spinning','is-fast','is-turbo','is-finishing','comic-braking','is-coasting');
     $('comboBadge').hidden=true;$('reaction').textContent='';$('shakeTimer').hidden=true;
-    showWarning(!roundSlots.length?'보상 명단이 비었거나 모두 소진되었습니다. 운영 → 상품 관리에서 등급별 보상을 입력하세요.':storageError?'⚠ 브라우저 저장이 차단되어 지급량이 보존되지 않습니다. 저장소 설정을 확인해 주세요.':'');
+    showWarning(!roundSlots.length&&Shared.ready()?'모든 경품이 소진되었거나 명단이 비었습니다. 운영 → 상품·재고 관리에서 수량을 추가하세요.':'');
     setHeadline('ready');
     if(bonusRound && roundSlots.length){
       $('mainTitle').innerHTML='보너스 한 판! <em>한 번 더!</em>';
@@ -483,27 +702,24 @@
     $('nextBtn').disabled=false;
     const prize=roundSlots[game.resultIndex];
     if(!prize){showWarning('상품 정보가 올바르지 않아 이번 회차는 취소되었습니다.');nextRound();return;}
-    if(!demoRound){
-      if(!Stock.award(inventory,prize.id)){
-        nextRound();showWarning('선택된 상품의 수량이 부족해 회차를 취소했습니다. 상품·재고를 확인해 주세요.');return;
-      }
-      save('capsule-inventory-v2',inventory);
-      history.unshift({id:prize.id,prize:prize.name,grade:prize.grade||1,peak:game.peakPower,time:Date.now(),shakes:game.roundShakes});
-      history=history.slice(0,100);save('capsule-history',history);renderHistory();renderPrizes();
+    if(!demoRound && (!lastDraw || lastDraw.prizeId!==prize.id)){
+      // The server already recorded the win; a mismatch here means the screen is out of sync.
+      if(lastDraw){Shared.queueCancel(lastDraw.requestId);Shared.flushCancels();}
+      nextRound();showWarning('서버 결과를 확인할 수 없어 이번 회차를 취소했습니다. 상품은 지급되지 않았어요.');return;
     }
-    const soldOut=!demoRound && prize.limit!==null && prize.issued>=prize.limit;
+    const soldOut=!demoRound && !!lastDraw.soldOut;
     const bonus=!demoRound && !bonusRound && prize.name.trim()==='한 번 더'
       && roundSlots.some(item=>item.name.trim()!=='한 번 더');
     bonusQueued=bonus;
-    const legendary=Number(prize.grade)===4;
+    const legendary=Number(prize.grade)===1;
     const cinematic=legendary && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     const subtitles=['운이 좋으셨는데요? 👀','쉿! 행운이 편을 들어줬어요 🤫','와우! 오늘 주인공 등장! ⭐','흔들기의 승리! 💪','룰렛도 깜짝 놀란 결과! 🥳'];
-    $('resultTitle').textContent=legendary?'전설 등급 획득':bonus?'한 번 더! 보너스 찬스!':'짜잔! 당첨입니다!';
+    $('resultTitle').textContent=legendary?'1등급 당첨!':bonus?'한 번 더! 보너스 찬스!':'짜잔! 당첨입니다!';
     $('resultSubtitle').textContent=legendary?'오직 특별한 순간에 만나는 보상':bonus?'행운의 룰렛이 한 판 더 선물했어요! 🎉':subtitles[history.length%subtitles.length];
-    $('resultCard').querySelector('.result-kicker').textContent=legendary?'LEGENDARY · TIER IV':'LUCKY WINNER!';
+    $('resultCard').querySelector('.result-kicker').textContent=legendary?'TOP PRIZE · 1등급':'LUCKY WINNER!';
     $('resultCard').querySelector('.result-star').textContent=legendary?'✦':'🎉';
     prizeNameToDisplay=prize.name; // Keep the full accessible original name for responsive refitting.
-    $('resultDetails').textContent=`${GRADE_NAMES[prize.grade||1]} 등급 · 최고 속도 ${game.peakPower}%`+(demoRound?' · 🧪 연습 회차(재고 차감 없음)':bonus?' · 🎡 같은 참가자 보너스 찬스':game.manual?' · 손으로 돌리기':` · ${game.roundShakes}번 흔들기`);
+    $('resultDetails').textContent=`${GRADE_NAMES[prize.grade||5]} · 최고 속도 ${game.peakPower}%`+(demoRound?' · 🧪 연습 회차(재고 차감 없음)':bonus?' · 🎡 같은 참가자 보너스 찬스':game.manual?' · 손으로 돌리기':` · ${game.roundShakes}번 흔들기`);
     $('soldOutNote').hidden=!soldOut;
     const overlay=$('resultOverlay'),card=$('resultCard');
     cancelTimers();
@@ -535,6 +751,7 @@
   }
   function onSample(x,y,z,now=performance.now()){
     if(!$('editOverlay').hidden||game.manual||game.state==='result'||!roundSlots.length)return;
+    if(!demoRound&&!Shared.ready()&&game.state==='ready')return; // no real draws while offline
     const previousState=game.state,previousShakes=game.roundShakes;
     const report=game.sample(x,y,z,now);
     if(!report)return;
@@ -572,7 +789,8 @@
     return Math.atan2(e.clientY-cy,e.clientX-cx);
   }
   frameEl.addEventListener('pointerdown',e=>{
-    if(e.button!==0||!roundSlots.length||game.state!=='ready'||isTesting||pendingReveal||!$('editOverlay').hidden)return;
+    if(e.button!==0||!roundSlots.length||game.state!=='ready'||isTesting||pendingReveal||drawInFlight||!$('editOverlay').hidden)return;
+    if(!Shared.ready()){showWarning('공유 서버에 연결되지 않아 지금은 돌릴 수 없어요.');return;}
     const angle=pointerAngle(e);if(angle===null)return;
     manualPointer={id:e.pointerId,x:e.clientX,y:e.clientY,startAngle:angle,lastAngle:angle,active:false};
     try{frameEl.setPointerCapture(e.pointerId);}catch(_){}
@@ -621,7 +839,8 @@
     try{if(frameEl.hasPointerCapture(e.pointerId))frameEl.releasePointerCapture(e.pointerId);}catch(_){}
     if(active&&game.state==='spinning'){
       const now=performance.now();
-      if(game.endManual(now)){
+      // When the server is still deciding ('choosing'), the frame loop starts the coast later.
+      if(game.endManual(now)===true){
         startManualCoast();
         revealed=true;
       }
@@ -637,8 +856,9 @@
   frameEl.addEventListener('lostpointercapture',cancelManualPointer);
   function frame(now){
     const dt=clamp((now-lastFrameAt)/1000,0,.065);lastFrameAt=now;
-    if(game.state==='spinning'||game.state==='decelerating'){
+    if(game.state==='spinning'||game.state==='decelerating'||game.state==='choosing'){
       const elapsed=now-game.lastMotion;
+      if(game.state==='choosing'&&now-game.choosingStartedAt>700)$('stageStatus').textContent='🎲 공유 서버에서 결과 확인 중…';
       if(game.state==='decelerating'){
         if(!revealed){revealed=true;if(game.manual)startManualCoast();else startComicBrake();}
         if(game.manual && game.decelMs>=2000 && now-game.decelStartedAt>=game.decelMs-320)startComicBrake();
@@ -776,7 +996,7 @@
   }
   async function testShake(){
     if(!roundSlots.length){showWarning('상품이 모두 소진되어 테스트를 진행할 수 없어요.');return;}
-    if(game.state==='spinning'||game.state==='decelerating'||isTesting||pendingReveal)return;
+    if(game.state==='spinning'||game.state==='decelerating'||game.state==='choosing'||isTesting||pendingReveal||drawInFlight)return;
     if(game.state==='result')nextRound();
     showWarning('');isTesting=true;demoRound=true;$('testBtn').disabled=true;
     // Browser demo must not start before the first sound effects have decoded.
@@ -793,9 +1013,12 @@
   }
   function editorRow(row){
     const div=document.createElement('div');div.className='editor-row';div.dataset.id=row.id;
+    // baseIssued = what the shared server said when the editor opened; draws made by other
+    // roulettes while editing are added on top when saving.
+    if(Number.isInteger(row.baseIssued))div.dataset.base=String(row.baseIssued);
     const name=document.createElement('input');name.type='text';name.className='entry-name';name.maxLength=48;name.value=row.name;name.placeholder='상품명';name.setAttribute('aria-label','상품명');
     const grade=document.createElement('select');grade.className='entry-grade';grade.setAttribute('aria-label','보상 등급');
-    for(let g=1;g<=4;g++){const opt=document.createElement('option');opt.value=String(g);opt.textContent=GRADE_NAMES[g];grade.append(opt);}grade.value=String(row.grade||1);
+    for(let g=1;g<=5;g++){const opt=document.createElement('option');opt.value=String(g);opt.textContent=GRADE_LABELS[g];grade.append(opt);}grade.value=String(row.grade||5);
     const limit=document.createElement('input');limit.type='number';limit.className='entry-limit';limit.inputMode='numeric';limit.min='0';limit.max=String(Stock.MAX_STOCK);limit.step='1';limit.placeholder='무제한';limit.value=row.limit===null?'':String(row.limit);limit.setAttribute('aria-label','총 지급 가능 수량, 비우면 무제한');
     const issued=document.createElement('input');issued.type='number';issued.className='entry-issued';issued.inputMode='numeric';issued.min='0';issued.max=String(Stock.MAX_STOCK);issued.step='1';issued.value=String(row.issued);issued.setAttribute('aria-label','이미 지급한 수량');
     const remove=document.createElement('button');remove.className='remove-row';remove.type='button';remove.textContent='✕';remove.title='상품 삭제';remove.setAttribute('aria-label',row.name+' 삭제');
@@ -806,11 +1029,12 @@
     div.append(name,grade,limit,issued,remove);return div;
   }
   function openEditor(){
-    if(game.state==='spinning'||pendingReveal){showWarning('룰렛 회전·결과 공개 중에는 상품을 바꿀 수 없어요.');return;}
+    if(game.state==='spinning'||game.state==='choosing'||pendingReveal||drawInFlight){showWarning('룰렛 회전·결과 공개 중에는 상품을 바꿀 수 없어요.');return;}
     cancelTimers();
     const rows=$('inventoryEditorRows');rows.replaceChildren();
-    inventory.forEach(p=>rows.append(editorRow(p)));
-    $('editorHelp').textContent='등급 1=일반, 2=고급, 3=희귀, 4=전설 · 총 수량 빈칸=무제한';
+    inventory.forEach(p=>rows.append(editorRow({...p,baseIssued:p.issued})));
+    $('drawMode').value=drawMode;
+    $('editorHelp').textContent=Shared.ready()?'등급 1=최상 … 5=최하 · 총 수량 빈칸=무제한 · 저장하면 모든 룰렛에 바로 적용돼요.':'⚠ 공유 서버에 연결되어 있지 않아 지금은 저장할 수 없어요.';
     $('editorHelp').classList.remove('invalid');
     $('editOverlay').hidden=false;
     rows.querySelector('.entry-name')?.focus();
@@ -824,15 +1048,21 @@
     return Array.from($('inventoryEditorRows').children).map(row=>({
       id:row.dataset.id,name:row.querySelector('.entry-name').value,grade:row.querySelector('.entry-grade').value,
       limit:row.querySelector('.entry-limit').value,
-      issued:row.querySelector('.entry-issued').value
+      issued:row.querySelector('.entry-issued').value,
+      baseIssued:row.dataset.base===undefined?undefined:Number(row.dataset.base)
     }));
   }
-  function savePrizes(){
+  async function savePrizes(){
+    const button=$('savePrizes');
     try{
-      const data=Stock.normalizeInventory(gatherEditor());
-      inventory=data;rewardSource='이 기기의 직접 입력';save('capsule-inventory-v2',inventory);
+      const rows=gatherEditor();
+      Stock.normalizeInventory(rows); // validate before sending
+      button.disabled=true;$('editorHelp').classList.remove('invalid');$('editorHelp').textContent='공유 서버에 저장 중…';
+      await Shared.request('inventory',{method:'PUT',body:{rows,drawMode:$('drawMode').value,source:`${Shared.cfg.device}에서 수정`},timeoutMs:6000});
       $('editOverlay').hidden=true;nextRound();renderPrizes();resizeCanvas();
-    }catch(e){$('editorHelp').textContent=e.message;$('editorHelp').classList.add('invalid');}
+      showWarning('✓ 상품·재고를 저장했어요. 모든 룰렛에 적용됩니다.');
+    }catch(e){$('editorHelp').textContent=(e.status===0?'서버에 연결할 수 없어 저장하지 못했어요. ':'')+e.message;$('editorHelp').classList.add('invalid');}
+    finally{button.disabled=false;}
   }
   $('presentBtn').addEventListener('click',()=>setOperator(presentation));
   $('operatorBackdrop').addEventListener('click',()=>setOperator(false));
@@ -846,7 +1076,7 @@
   });
   $('autoNext').addEventListener('change',e=>{autoNext=e.target.checked;save('capsule-auto',autoNext);});
   $('spinDuration').addEventListener('change',e=>{
-    if(game.state==='spinning'||game.state==='decelerating'||pendingReveal||isTesting){
+    if(game.state==='spinning'||game.state==='decelerating'||game.state==='choosing'||pendingReveal||isTesting){
       e.target.value=String(spinDurationSec);
       showWarning('진행 중에는 시간을 바꿀 수 없습니다. 이번 회차가 끝난 뒤 설정해 주세요.');
       return;
@@ -888,7 +1118,7 @@
   $('savePrizes').addEventListener('click',savePrizes);
   $('exportPrizes').addEventListener('click',()=>{
     try{
-      const payload=JSON.stringify({format:'capsule-roulette-inventory',version:1,exportedAt:new Date().toISOString(),inventory},null,2);
+      const payload=JSON.stringify({format:'capsule-roulette-inventory',version:2,grades:'1=best..5=lowest',drawMode,exportedAt:new Date().toISOString(),inventory},null,2);
       const url=URL.createObjectURL(new Blob([payload],{type:'application/json'}));
       const link=document.createElement('a');link.href=url;link.download='캡슐룰렛_상품재고백업.json';
       document.body.append(link);link.click();link.remove();
@@ -905,7 +1135,7 @@
       const rows=Stock.parseRewardText(await file.text());
       const container=$('inventoryEditorRows');container.replaceChildren();rows.forEach(r=>container.append(editorRow(r)));
       $('editorHelp').classList.remove('invalid');
-      $('editorHelp').textContent=`TXT ${rows.length}종을 편집기에 불러왔습니다. 저장 버튼을 눌러 이 기기에 적용하세요.`;
+      $('editorHelp').textContent=`TXT ${rows.length}종을 편집기에 불러왔습니다. 저장 버튼을 누르면 모든 룰렛에 적용돼요.`;
     }catch(err){$('editorHelp').classList.add('invalid');$('editorHelp').textContent='TXT 오류: '+err.message;}
   });
   $('exportTxt').addEventListener('click',()=>{
@@ -923,14 +1153,15 @@
     try{
       if(file.size>100000)throw new Error('백업 파일이 너무 큽니다.');
       const backup=JSON.parse(await file.text());
-      if(backup?.format!=='capsule-roulette-inventory'||backup.version!==1)throw new Error('캡슐 룰렛에서 만든 상품·재고 백업 JSON만 불러올 수 있습니다.');
-      const imported=Stock.normalizeInventory(backup.inventory);
-      if(!confirm(`상품 ${imported.length}종과 지급 수량을 불러올까요? 현재 상품·재고·당첨 기록을 교체합니다.`))return;
+      if(backup?.format!=='capsule-roulette-inventory'||![1,2].includes(backup.version))throw new Error('캡슐 룰렛에서 만든 상품·재고 백업 JSON만 불러올 수 있습니다.');
+      // Version 1 files used 1=lowest … 4=best; turn them into 1=best … 5=lowest.
+      const rows=backup.version===1?(backup.inventory||[]).map(r=>({...r,grade:6-(Number(r.grade)||1)})):backup.inventory;
+      const imported=Stock.normalizeInventory(rows);
+      if(!confirm(`상품 ${imported.length}종과 지급 수량을 불러올까요? 모든 룰렛의 상품·재고·당첨 기록을 교체합니다.`))return;
       cancelTimers();bonusQueued=false;bonusRound=false;
-      inventory=imported;history=[];rewardSource='이 기기의 가져온 명단';
-      save('capsule-inventory-v2',inventory);save('capsule-history',history);
-      const rows=$('inventoryEditorRows');rows.replaceChildren();inventory.forEach(row=>rows.append(editorRow(row)));
-      $('editorHelp').classList.remove('invalid');$('editorHelp').textContent=`✓ 상품 ${inventory.length}종 불러오기 완료 · 지급 수량 포함`;
+      await Shared.request('replace',{method:'POST',body:{inventory:imported,drawMode:backup.drawMode,source:'백업 불러오기'},timeoutMs:6000});
+      const container=$('inventoryEditorRows');container.replaceChildren();inventory.forEach(row=>container.append(editorRow({...row,baseIssued:row.issued})));
+      $('editorHelp').classList.remove('invalid');$('editorHelp').textContent=`✓ 상품 ${inventory.length}종 불러오기 완료 · 지급 수량 포함 · 모든 룰렛에 적용됨`;
       nextRound();renderHistory();renderPrizes();resizeCanvas();
     }catch(error){$('editorHelp').classList.add('invalid');$('editorHelp').textContent='불러오기 실패: '+(error.message||'파일을 확인해 주세요.');}
   });
@@ -946,27 +1177,55 @@
       $('editorHelp').textContent='지급량을 0으로 바꿨습니다. 저장 버튼을 눌러 적용하세요.';
     }
   });
-  $('resetPrizes').addEventListener('click',()=>{
-    if(confirm('기본 예시 상품 8종을 편집기에 불러올까요? (저장 전까지 실제 재고는 그대로입니다.)')){
-      const rows=$('inventoryEditorRows');rows.replaceChildren();
-      DEFAULTS.forEach((name,i)=>rows.append(editorRow({id:Stock.makeId(),name,grade:i<3?1:i<5?2:i<7?3:4,limit:null,issued:0})));
-      $('editorHelp').textContent='기본 상품을 불러왔습니다. 저장 버튼을 눌러 적용하세요.';
-    }
+  $('resetPrizes').addEventListener('click',async()=>{
+    if(!confirm('기본 명단(보상명단.txt)을 편집기에 불러올까요? (저장 전까지 실제 재고는 그대로입니다.)'))return;
+    let rows;
+    try{const r=await fetch('./보상명단.txt',{cache:'no-store'});if(!r.ok)throw new Error();rows=Stock.parseRewardText(await r.text());}
+    catch(_){rows=Stock.normalizeInventory(DEFAULT_ROWS.map(r=>({...r,issued:0})));}
+    const container=$('inventoryEditorRows');container.replaceChildren();rows.forEach(r=>container.append(editorRow(r)));
+    $('editorHelp').textContent='기본 명단을 불러왔습니다. 저장 버튼을 누르면 모든 룰렛에 적용돼요.';
   });
-  $('undoLast').addEventListener('click',()=>{
-    const last=history[0];
-    const row=last && inventory.find(p=>p.id===last.id);
-    if(!row||row.issued<1){showWarning('마지막 당첨 상품이 현재 명단에 없어 취소할 수 없습니다.');return;}
-    if(!confirm(`마지막 당첨 '${last.prize}' 지급 1건을 취소하고 재고를 1개 돌려놓을까요?`))return;
-    row.issued--;history.shift();
-    save('capsule-inventory-v2',inventory);save('capsule-history',history);
-    renderHistory();nextRound();
-    showWarning(`'${last.prize}' 마지막 지급을 취소하고 재고 1개를 복구했습니다.`);
+  $('undoLast').addEventListener('click',async()=>{
+    const last=myLastRecord();
+    if(!last){showWarning('이 기기에서 나온 당첨 기록이 없어요.');return;}
+    if(!confirm(`이 기기(${Shared.cfg.device})의 마지막 당첨 '${last.prize}' 지급 1건을 취소하고 재고를 1개 돌려놓을까요?`))return;
+    try{
+      await Shared.request('undo',{method:'POST',body:{recordId:last.id}});
+      nextRound();showWarning(`'${last.prize}' 지급을 취소하고 재고 1개를 복구했습니다.`);
+    }catch(e){showWarning('취소하지 못했어요: '+e.message);}
   });
-  $('clearHistory').addEventListener('click',()=>{
-    if(history.length && confirm('당첨 기록만 지울까요? 지급 수량은 유지됩니다.')){
-      history=[];save('capsule-history',history);renderHistory();
-    }
+  $('clearHistory').addEventListener('click',async()=>{
+    if(!history.length||!confirm('모든 룰렛의 당첨 기록을 지울까요? 지급 수량(재고)은 그대로예요. 필요하면 먼저 CSV로 받아 두세요.'))return;
+    try{await Shared.request('clear-history',{method:'POST',body:{}});}catch(e){showWarning('기록을 지우지 못했어요: '+e.message);}
+  });
+  $('exportHistory').addEventListener('click',async()=>{
+    try{
+      const data=await Shared.request('history',{timeoutMs:8000});
+      const esc=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+      const lines=[['시각','룰렛','상품','등급','최고속도','흔들기','방식'].map(esc).join(',')]
+        .concat(data.history.slice().reverse().map(r=>[new Date(r.time).toLocaleString('ko-KR'),r.device,r.prize,r.grade,r.peak,r.shakes,r.manual?'손으로':'흔들기'].map(esc).join(',')));
+      const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));
+      const a=document.createElement('a');a.href=url;a.download=`당첨기록_${Shared.cfg.room}.csv`;document.body.append(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),10000);
+    }catch(e){showWarning('기록을 받지 못했어요: '+e.message);}
+  });
+  // Shared-server settings (room code, access key, this roulette's name, optional server address).
+  function fillServerForm(){
+    $('roomInput').value=Shared.cfg.room;$('keyInput').value=Shared.cfg.key;
+    $('deviceInput').value=Shared.cfg.device;$('serverInput').value=Shared.cfg.server;
+  }
+  fillServerForm();
+  $('serverSave').addEventListener('click',()=>{
+    if(drawInFlight||game.state==='choosing'){showWarning('추첨 결과를 받는 중에는 바꿀 수 없어요.');return;}
+    const device=$('deviceInput').value.trim().slice(0,24);
+    Shared.updateConfig({room:$('roomInput').value,key:$('keyInput').value.trim(),device:device||Shared.cfg.device,server:$('serverInput').value.trim().replace(/\/+$/,'')});
+    fillServerForm();inventory=[];history=[];roundSlots=[];nextRound();renderPrizes();renderHistory();resizeCanvas();
+    showWarning('공유 서버 설정을 저장했어요. 다시 연결합니다.');
+  });
+  $('copyLink').addEventListener('click',async()=>{
+    const link=Shared.shareLink();
+    try{await navigator.clipboard.writeText(link);showWarning('설정 링크를 복사했어요. 다른 웨일북에서 이 링크를 열면 방·키가 자동으로 들어가요. (키가 들어 있으니 참가자에게 보이지 않게 해 주세요)');}
+    catch(_){prompt('이 링크를 다른 웨일북에서 여세요:',link);}
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('editOverlay').hidden)closeEditor();else if(!presentation)setOperator(false);}});
   document.addEventListener('visibilitychange',()=>{
@@ -989,27 +1248,11 @@
     requestAnimationFrame(resizeCanvas);
   });
   if(!bluetoothAvailable)showWarning('이 브라우저에서는 Web Bluetooth를 사용할 수 없습니다. 실제 기기 연결은 HTTPS 사이트의 Chrome/Edge를 이용해 주세요.');
-  else if(storageError)showWarning('⚠ 브라우저 저장이 차단되어 지급량이 보존되지 않습니다. 저장소 설정을 확인해 주세요.');
-  async function initializeBundledRewards(){
-    if(!shouldLoadBundled)return;
-    try{
-      const response=await fetch('./보상명단.txt',{cache:'no-store'});
-      if(!response.ok)throw new Error('HTTP '+response.status);
-      const parsed=Stock.parseRewardText(await response.text());
-      // If the visitor edited while the fetch was in flight, do not overwrite it.
-      try{if(localStorage.getItem('capsule-inventory-v2')!==null)return;}catch(_){}
-      inventory=parsed;rewardSource=parsed.length?'사이트 기본 TXT':'기본 TXT 비어 있음 · 기기별 입력 가능';
-      save('capsule-inventory-v2',inventory);nextRound();renderPrizes();
-    }catch(error){
-      rewardSource='기본 TXT 읽기 실패';
-      showWarning('보상명단.txt를 읽지 못했습니다. GitHub Pages에 함께 업로드하거나 운영 → 보상 입력을 이용하세요. '+error.message);
-      renderPrizes();
-    }
-  }
   renderPrizes();renderHistory();connectionUi();setHeadline('ready');
-  initializeBundledRewards();
+  Shared.connect();Shared.renderStatus();
+  window.addEventListener('online',()=>Shared.connect());
   requestAnimationFrame(()=>{resizeCanvas();requestAnimationFrame(frame);});
-  window.__rouletteDiagnostics=()=>({state:game.state,winner:game.resultIndex,pendingReveal,prizes:roundSlots.map(x=>x.name),
+  window.__rouletteDiagnostics=()=>({server:{ready:Shared.ready(),room:Shared.cfg.room,device:Shared.cfg.device,version:serverVersion,drawMode,inFlight:!!drawInFlight},state:game.state,winner:game.resultIndex,pendingReveal,prizes:roundSlots.map(x=>x.name),
     inventory:inventory.map(x=>({...x})),history:history.slice(),demo:demoRound,shakes:game.roundShakes,
     speed:game.velocity,angle:game.angle,manual:game.manual,bonusRound,bonusQueued,connected:connected(),legendary:$('resultOverlay').classList.contains('is-legendary'),legendIntro:$('resultOverlay').classList.contains('legend-intro'),soundLoaded:audio.buffers.size,soundFailures:Array.from(audio.errors),soundTrace:audio.playTrace.slice(),soundContext:audio.ctx?.state||'not-started',peak:game.peakPower,remaining:game.startedAt===null?null:Math.max(0,game.maxShakeMs-(performance.now()-game.startedAt)),countdownText:$('shakeTimer').hidden?null:$('shakeTimer').textContent,maxShakeMs:game.maxShakeMs,durationSec:spinDurationSec,tier:window.RouletteCore.rewardTier(game.peakPower),rewardSource});
 })();

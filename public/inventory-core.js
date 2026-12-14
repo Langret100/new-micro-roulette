@@ -7,6 +7,7 @@
   'use strict';
   const MAX_ROWS = 16;
   const MAX_STOCK = 99999;
+  const GRADES = 5; // 1 = best ... 5 = lowest
   function makeId() {
     return 'p-' + (Date.now().toString(36)) + '-' + (Math.random().toString(36).slice(2, 10));
   }
@@ -18,8 +19,8 @@
     const issued = raw.issued === '' || raw.issued === undefined || raw.issued === null ? 0 : Number(raw.issued);
     if (limit !== null && (!Number.isInteger(limit) || limit < 0 || limit > MAX_STOCK)) throw new Error('총 수량은 0~99,999 사이의 정수로 입력하거나 무제한으로 비워 주세요.');
     if (!Number.isInteger(issued) || issued < 0 || issued > MAX_STOCK) throw new Error('지급량은 0~99,999 사이의 정수만 가능합니다.');
-    const grade = raw.grade === undefined || raw.grade === null || raw.grade === '' ? 1 : Number(raw.grade);
-    if(!Number.isInteger(grade)||grade<1||grade>4)throw new Error('등급은 1~4 중에서 선택하세요.');
+    const grade = raw.grade === undefined || raw.grade === null || raw.grade === '' ? GRADES : Number(raw.grade);
+    if(!Number.isInteger(grade)||grade<1||grade>GRADES)throw new Error('등급은 1(최상)~5(최하) 중에서 선택하세요.');
     return {grade, id: typeof raw.id === 'string' && /^p-[a-z0-9-]+$/i.test(raw.id) ? raw.id : (fallbackId || makeId()), name, limit, issued};
   }
   function normalizeInventory(rows) {
@@ -39,12 +40,12 @@
     return normalizeInventory(lines.map((line,index)=>{
       const columns=line.split('|').map(x=>x.trim());
       if(columns.length!==3)throw new Error((index+1)+'번째 줄은 등급|상품명|수량 형식이어야 합니다.');
-      if(!/^[1-4]$/.test(columns[0]))throw new Error((index+1)+'번째 줄 등급은 1~4입니다.');
+      if(!/^[1-5]$/.test(columns[0]))throw new Error((index+1)+'번째 줄 등급은 1~5입니다.');
       if(columns[2]&&!/^(?:0|[1-9]\d*)$/.test(columns[2]))throw new Error((index+1)+'번째 줄 수량이 잘못되었습니다.');
       return {grade:Number(columns[0]),name:columns[1],limit:columns[2]===''?null:Number(columns[2]),issued:0};
     }));
   }
-  function toRewardText(rows){return rows.map(p=>`${p.grade||1}|${p.name}|${p.limit===null?'':p.limit}`).join('\n')+'\n';}
+  function toRewardText(rows){return rows.map(p=>`${p.grade||GRADES}|${p.name}|${p.limit===null?'':p.limit}`).join('\n')+'\n';}
   function fromNames(names) {
     return normalizeInventory(names.map(name => ({name, limit:null, issued:0})));
   }
@@ -61,5 +62,5 @@
       issued:rows.reduce((sum,item)=>sum+item.issued,0),
       finiteLeft:rows.reduce((sum,item)=>sum+(item.limit === null ? 0 : Math.max(0,item.limit-item.issued)),0)};
   }
-  return {MAX_ROWS, MAX_STOCK, normalizeInventory, normalizedEntry, fromNames, parseRewardText, toRewardText, available, award, counts, makeId};
+  return {MAX_ROWS, MAX_STOCK, GRADES, normalizeInventory, normalizedEntry, fromNames, parseRewardText, toRewardText, available, award, counts, makeId};
 });

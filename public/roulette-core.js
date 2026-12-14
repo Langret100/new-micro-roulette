@@ -79,30 +79,65 @@
     }
   }
 
-  // Weighted by grade, not by the number of items in each grade.
-  // Grade 1 is the smallest prize, 4 the largest. The top red zone excludes
-  // grade 1 only when another in-stock grade exists.
+  // Grades: 1 = best (top prize) ... 5 = lowest. GRADES is the number of grades.
+  const GRADES = 5;
+  // 'grade' mode: fixed probability per grade, chosen by shake power tier.
+  // Columns are grades 1..5 (best first). The top red zone (tier 4) excludes
+  // the lowest grade only when another in-stock grade exists.
   const GRADE_WEIGHTS = [
-    [64,25,9,2], [48,32,15,5], [31,36,24,9],
-    [16,33,34,17], [0,26,43,31]
+    [1,4,10,25,60], [3,8,17,30,42], [6,14,25,30,25],
+    [12,22,30,24,12], [20,30,30,20,0]
   ];
+  // 'stock' mode: every item is weighted by how many are LEFT, so all prizes run
+  // down evenly over the event. Shake power only tilts the odds a little.
+  const STOCK_BOOST = [
+    [0.70,0.80,0.90,1.00,1.15], [0.85,0.90,0.95,1.00,1.05], [1,1,1,1,1],
+    [1.20,1.10,1.05,1.00,0.90], [1.50,1.30,1.10,1.00,0.80]
+  ];
+  const DRAW_MODES = ['stock','grade'];
+  const gradeOf = item => clamp(Math.round(Number(item && item.grade)||GRADES),1,GRADES);
   function rewardTier(peakPower) {
     const power = clamp(Number(peakPower)||0,0,100);
     return power >= 86 ? 4 : power >= 67 ? 3 : power >= 46 ? 2 : power >= 25 ? 1 : 0;
   }
-  function chooseReward(items, peakPower, random=Math.random) {
-    if (!items.length) throw new Error('No available rewards');
-    const present = new Set(items.map(item => clamp(Number(item.grade)||1,1,4)));
+  const unit = random => clamp(Number(random())||0,0,0.999999999);
+  function chooseByGrade(items, peakPower, random) {
+    const present = new Set(items.map(gradeOf));
     const tier = rewardTier(peakPower), weights = GRADE_WEIGHTS[tier];
-    const eligible = [1,2,3,4].filter(g => present.has(g) && !(tier===4 && g===1 && present.size>1));
-    const total = eligible.reduce((a,g)=>a+weights[g-1],0);
+    const grades = [1,2,3,4,5].filter(g => present.has(g) && !(tier===4 && g===GRADES && present.size>1));
+    const total = grades.reduce((a,g)=>a+weights[g-1],0);
     if (!total) return items[0];
-    let roll=clamp(Number(random())||0,0,0.999999999)*total;
-    let grade=eligible[eligible.length-1];
-    for(const g of eligible){roll-=weights[g-1];if(roll<0){grade=g;break;}}
-    const candidates=items.filter(item=>(Number(item.grade)||1)===grade);
-    return candidates[Math.floor(clamp(Number(random())||0,0,0.999999999)*candidates.length)];
+    let roll=unit(random)*total, grade=grades[grades.length-1];
+    for(const g of grades){roll-=weights[g-1];if(roll<0){grade=g;break;}}
+    const candidates=items.filter(item=>gradeOf(item)===grade);
+    return candidates[Math.floor(unit(random)*candidates.length)];
   }
+  function remainingOf(item) {
+    if (item.limit === null || item.limit === undefined) return null;
+    return Math.max(0, Number(item.limit) - (Number(item.issued)||0));
+  }
+  function chooseByStock(items, peakPower, random) {
+    const boost = STOCK_BOOST[rewardTier(peakPower)];
+    const finite = items.map(remainingOf).filter(n => n !== null);
+    // Unlimited items count like the largest finite stock (or 100 if all are unlimited).
+    const unlimitedWeight = finite.length ? Math.max(1, ...finite) : 100;
+    const weights = items.map(item => {
+      const left = remainingOf(item);
+      return (left === null ? unlimitedWeight : left) * boost[gradeOf(item)-1];
+    });
+    const total = weights.reduce((a,b)=>a+b,0);
+    if (!(total > 0)) return items[0];
+    let roll = unit(random) * total;
+    for (let i=0;i<items.length;i++){roll-=weights[i];if(roll<0)return items[i];}
+    return items[items.length-1];
+  }
+  function chooseReward(items, peakPower, random=Math.random, mode='grade') {
+    if (!items.length) throw new Error('No available rewards');
+    return mode === 'stock' ? chooseByStock(items, peakPower, random) : chooseByGrade(items, peakPower, random);
+  }
+  // onChoose may return PENDING: the wheel keeps spinning ('choosing') until
+  // resolveChoice(index) is called with the server's answer.
+  const PENDING = 'pending';
 
   class WheelGame {
     constructor(n, opts={}) {
@@ -122,7 +157,7 @@
       this.lastMotion=-Infinity;this.lastPacketAt=-Infinity;
       this.roundShakes=0;this.resultIndex=null;
       this.startedAt=null;this.peakPower=0;
-      this.decelStartedAt=null;this.decelFrom=0;this.decelTo=0;this.brakeTriggered=false;
+      this.decelStartedAt=null;this.decelFrom=0;this.decelTo=0;this.brakeTriggered=false;this.choosingStartedAt=null;
     }
     // A manual swipe uses the same probability selection and braking as Bluetooth.
     // The physical pointer position NEVER selects the reward.
@@ -152,7 +187,7 @@
       return this.beginDeceleration(now);
     }
     sample(x,y,z,now) {
-      if (this.state==='result'||this.state==='decelerating'||this.state==='invalid') return null;
+      if (this.state==='result'||this.state==='decelerating'||this.state==='invalid'||this.state==='choosing') return null;
       const r=this.detector.push(x,y,z,now);
       if(!r)return null;
       this.lastPacketAt=now;this.roundShakes=r.count;
@@ -173,6 +208,25 @@
     beginDeceleration(now){
       if(this.state!=='spinning')return false;
       const candidate=this.onChoose?this.onChoose(this.peakPower):Math.floor(Math.random()*this.count);
+      if(candidate===PENDING){
+        // Keep the wheel turning while the shared server decides the prize.
+        this.state='choosing';this.choosingStartedAt=now;
+        this.velocity=Math.max(this.velocity,9);
+        return 'choosing';
+      }
+      return this.startDecel(candidate,now);
+    }
+    resolveChoice(index,now){
+      if(this.state!=='choosing')return false;
+      this.state='spinning';
+      return this.startDecel(index,now);
+    }
+    cancelChoice(){
+      if(this.state!=='choosing')return false;
+      this.state='invalid';this.velocity=0;
+      return true;
+    }
+    startDecel(candidate,now){
       const selected=Number.isInteger(candidate)&&candidate>=0&&candidate<this.count?candidate:0;
       this.resultIndex=selected;
       const sector=TAU/this.count;
@@ -206,12 +260,18 @@
         }
         return false;
       }
+      if(this.state==='choosing'){
+        // Waiting for the server: keep a steady, slowly easing spin.
+        this.velocity=Math.max(8,this.velocity*Math.pow(.985,dtSeconds*60));
+        this.angle=wrap(this.angle+this.velocity*Math.min(dtSeconds,.065)*(this.manual?this.manualDirection:1));
+        return 'choosing';
+      }
       if(this.state!=='spinning')return false;
       if(!this.manual && now-this.lastPacketAt>1350){this.state='invalid';this.velocity=0;return 'signal-lost';}
       if(now-this.startedAt>=this.maxShakeMs ||
          (!this.manual && now-this.lastMotion>=this.inactivityMs && now-this.lastPacketAt<270)){
-        this.beginDeceleration(now);
-        return 'decelerating';
+        const r=this.beginDeceleration(now);
+        return r==='choosing'?'choosing':'decelerating';
       }
       const idle=now-this.lastMotion;
       if(idle>110)this.velocity=Math.max(0,this.velocity*Math.pow(.93,dtSeconds*60));
@@ -219,5 +279,5 @@
       return false;
     }
   }
-  return { TAU, clamp, wrap, winningIndex, sanitizePrizes, ShakeDetector, WheelGame, rewardTier, chooseReward, GRADE_WEIGHTS };
+  return { TAU, clamp, wrap, winningIndex, sanitizePrizes, ShakeDetector, WheelGame, rewardTier, chooseReward, GRADE_WEIGHTS, STOCK_BOOST, GRADES, DRAW_MODES, PENDING };
 });

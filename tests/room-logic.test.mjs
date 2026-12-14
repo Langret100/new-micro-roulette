@@ -1,0 +1,150 @@
+// Server-side rules for one shared room (the code that runs inside the Durable Object).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import Stock from '../public/inventory-core.js';
+import * as L from '../src/room-logic.mjs';
+
+const txt = readFileSync(new URL('../public/보상명단.txt', import.meta.url), 'utf8');
+let seq = 0;
+const rid = () => 'test-req-' + (++seq).toString().padStart(6, '0');
+function room(rows = Stock.parseRewardText(txt), mode = 'stock') {
+  const s = L.freshState();
+  assert.equal(L.initialize(s, { rows }).ok, true);
+  s.drawMode = mode;
+  return s;
+}
+const ids = s => s.inventory.map(r => r.id);
+
+// Default list = the five event prizes, 764 draws in total.
+{
+  const s = room();
+  assert.deepEqual(s.inventory.map(r => [r.grade, r.name, r.limit]), [
+    [1, '크리스마스 키캡(3세트)', 150], [2, '크리스마스 말랑이', 140], [3, '카카오프렌즈 연습장', 120],
+    [4, '랜덤과자', 154], [5, '핫팩 2개', 200]]);
+  assert.equal(L.initialize(s, { rows: [] }).ok, false, 'a room is seeded only once');
+}
+
+// The whole event: thousands of draws from 8 roulettes never give more than the stock.
+for (const mode of ['stock', 'grade']) {
+  const s = room(undefined, mode);
+  let ok = 0, empty = 0;
+  for (let i = 0; i < 1200; i++) {
+    const r = L.draw(s, { requestId: rid(), peak: (i * 37) % 101, slotIds: ids(s), device: '룰렛-' + (i % 8) }, Math.random);
+    if (r.ok) ok++; else { assert.equal(r.error, 'empty'); empty++; }
+  }
+  assert.equal(ok, 764, mode + ': exactly the total stock is given out');
+  assert.equal(empty, 1200 - 764);
+  for (const row of s.inventory) assert.equal(row.issued, row.limit, mode + ': every prize ends at its limit, never above');
+}
+
+// "Same moment" race on the very last item: only one roulette gets it.
+{
+  const s = room([{ name: '마지막 키캡', grade: 1, limit: 1 }, { name: '핫팩 2개', grade: 5, limit: 0 }]);
+  const wheel = ids(s);
+  const results = Array.from({ length: 8 }, (_, i) => L.draw(s, { requestId: rid(), peak: 90, slotIds: wheel, device: 'R' + i }, Math.random));
+  assert.equal(results.filter(r => r.ok).length, 1);
+  assert.equal(results.filter(r => !r.ok && r.error === 'empty').length, 7);
+  assert.equal(s.inventory[0].issued, 1);
+}
+
+// A retried request (lost reply) returns the same prize and never takes a second one.
+{
+  const s = room();
+  const body = { requestId: rid(), peak: 50, slotIds: ids(s), device: 'R1' };
+  const first = L.draw(s, body, Math.random);
+  const again = L.draw(s, body, Math.random);
+  assert.equal(again.repeated, true);
+  assert.equal(again.prizeId, first.prizeId);
+  assert.equal(Stock.counts(s.inventory).issued, 1);
+  assert.equal(s.history.length, 1);
+}
+
+// A screen that never got its answer voids the round: the prize goes back, a late retry is refused.
+{
+  const s = room();
+  const body = { requestId: rid(), peak: 50, slotIds: ids(s), device: 'R2' };
+  const r = L.draw(s, body, Math.random);
+  const c = L.cancel(s, { requestId: body.requestId });
+  assert.equal(c.reverted, true);
+  assert.equal(Stock.counts(s.inventory).issued, 0);
+  assert.equal(s.history.length, 0);
+  assert.equal(L.draw(s, body, Math.random).error, 'cancelled');
+  assert.equal(L.cancel(s, { requestId: body.requestId }).reverted, false, 'cancel is safe to repeat');
+  // Cancel that arrives before the draw: the draw is refused.
+  const early = rid();
+  L.cancel(s, { requestId: early });
+  assert.equal(L.draw(s, { requestId: early, slotIds: ids(s) }, Math.random).error, 'cancelled');
+  assert.ok(r.ok);
+}
+
+// Only prizes shown on that wheel can be drawn; an outdated wheel is told to retry, not given something else.
+{
+  const s = room([{ name: 'A', grade: 1, limit: 1 }, { name: 'B', grade: 5, limit: 5 }]);
+  const [a, b] = ids(s);
+  assert.ok(L.draw(s, { requestId: rid(), slotIds: [a], peak: 0 }, Math.random).ok);
+  const stale = L.draw(s, { requestId: rid(), slotIds: [a], peak: 0 }, Math.random);
+  assert.equal(stale.error, 'stale');
+  assert.equal(s.inventory[1].issued, 0, 'nothing taken for a stale wheel');
+  for (let i = 0; i < 20; i++) {
+    const r = L.draw(s, { requestId: rid(), slotIds: [b], peak: 100 }, Math.random);
+    if (r.ok) assert.equal(r.prizeId, b);
+  }
+  // The "한 번 더" bonus round leaves that slot off its wheel, so the server never picks it.
+  const t = room([{ name: '한 번 더', grade: 5, limit: null }, { name: '키캡', grade: 1, limit: 50 }]);
+  const keycap = t.inventory[1].id;
+  for (let i = 0; i < 30; i++) assert.equal(L.draw(t, { requestId: rid(), slotIds: [keycap] }, Math.random).prizeId, keycap);
+}
+
+// Saving the editor while other roulettes keep drawing does not erase their draws.
+{
+  const s = room();
+  const opened = s.inventory.map(r => ({ ...r, baseIssued: r.issued }));
+  for (let i = 0; i < 10; i++) L.draw(s, { requestId: rid(), slotIds: ids(s), peak: 40 }, Math.random);
+  const edited = opened.map(r => r.name === '랜덤과자' ? { ...r, limit: 160 } : r);
+  L.saveInventory(s, { rows: edited, drawMode: 'grade' });
+  assert.equal(Stock.counts(s.inventory).issued, 10, 'concurrent draws kept');
+  assert.equal(s.inventory.find(r => r.name === '랜덤과자').limit, 160);
+  assert.equal(s.drawMode, 'grade');
+  // Resetting "지급 완료" to 0 in the editor clears what the editor showed.
+  const reset = s.inventory.map(r => ({ ...r, baseIssued: r.issued, issued: 0 }));
+  L.saveInventory(s, { rows: reset });
+  assert.equal(Stock.counts(s.inventory).issued, 0);
+  assert.throws(() => L.saveInventory(s, { rows: [{ name: '', limit: 1 }] }), /상품 이름/);
+  assert.throws(() => L.saveInventory(s, { rows: s.inventory, drawMode: 'magic' }), /추첨 방식/);
+}
+
+// Undo one win from the operator panel.
+{
+  const s = room();
+  const r = L.draw(s, { requestId: rid(), slotIds: ids(s), device: '3번' }, Math.random);
+  L.undo(s, { recordId: r.record.id });
+  assert.equal(Stock.counts(s.inventory).issued, 0);
+  assert.throws(() => L.undo(s, { recordId: r.record.id }), /찾을 수 없/);
+  assert.throws(() => L.draw(s, { requestId: 'x' }, Math.random), /요청 번호/);
+}
+
+// 'stock' mode: the five prizes run down together, so late visitors still find every grade.
+// 'grade' mode with this list: top prizes pile up at the end (why 'stock' is the default).
+function halfway(mode) {
+  const s = room(undefined, mode);
+  for (let i = 0; i < 382; i++) L.draw(s, { requestId: rid(), slotIds: ids(s), peak: 60 }, Math.random);
+  return s.inventory.map(r => (r.limit - r.issued) / r.limit);
+}
+const st = halfway('stock'), gr = halfway('grade');
+for (const left of st) assert.ok(left > 0.35 && left < 0.65, 'stock mode: about half of each prize left at mid-event ' + st.map(x => x.toFixed(2)));
+assert.ok(gr[0] > 0.8, 'grade mode: most keycaps still left at mid-event');
+console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩): stock', st.map(x => x.toFixed(2)).join(' '), '| grade', gr.map(x => x.toFixed(2)).join(' '));
+// Shaking harder still helps in stock mode.
+{
+  const s = room();
+  let soft = 0, hard = 0;
+  const C = (await import('../public/roulette-core.js')).default;
+  for (let i = 0; i < 20000; i++) {
+    const u = () => (i + 0.5) / 20000;
+    if (C.chooseReward(s.inventory, 0, u, 'stock').grade <= 2) soft++;
+    if (C.chooseReward(s.inventory, 100, u, 'stock').grade <= 2) hard++;
+  }
+  assert.ok(hard > soft * 1.4, `hard shake gives grade 1–2 more often (${soft} vs ${hard} of 20000)`);
+  console.log(`grade 1–2 chance: soft ${(soft / 200).toFixed(1)}% → hard ${(hard / 200).toFixed(1)}%`);
+}
+console.log('PASS: shared room — exact stock under 8-way races, retry-safe draws, voided rounds, stale wheels, live editing, undo, draw modes');
