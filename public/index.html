@@ -166,7 +166,7 @@
     <div class="panel-heading"><h2 id="editTitle">⚙ 상품 명단·재고 관리</h2><button id="closeEditor" class="icon-close" aria-label="닫기">✕</button></div>
     <p>상품별 등급을 고르세요. <strong>1등급이 최상, 5등급이 최하</strong>예요. 상품 이름과 <strong>총 지급 가능 수량</strong>을 입력하고, 비워 두면 무제한이에요. <strong>지급 완료</strong> 숫자를 고쳐 재고를 보정할 수도 있어요. 저장하면 <strong>같은 방의 모든 룰렛에 바로 적용</strong>되고, 편집하는 동안 다른 룰렛에서 나간 수량은 저장할 때 자동으로 더해져요.</p>
     <div class="mode-line"><label for="drawMode">🎲 추첨 방식</label><select id="drawMode"><option value="stock">남은 수량 비례 (추천)</option><option value="grade">등급 확률 고정</option></select></div>
-    <p class="backup-note"><b>남은 수량 비례</b>: 남은 개수에 맞춰 뽑아 모든 경품이 고르게 줄어요. 세게 흔들면 좋은 등급이 조금 더 잘 나와요. <b>등급 확률 고정</b>: 흔든 힘에 따라 등급별 확률이 정해져요(최고 붉은 구간은 5등급 제외).</p>
+    <p class="backup-note"><b>남은 수량 비례</b>: 좋은 등급일수록 항상 덜 나오고, 남은 개수에 맞춰 조절돼 키캡이 먼저 떨어지지 않아요. 세게 흔들면 좋은 등급이 더 잘 나와요. <b>등급 확률 고정</b>: 흔든 힘에 따라 등급별 확률이 정해져요(최고 붉은 구간은 5등급 제외).</p>
     <div class="editor-table-head"><span>상품 이름</span><span>등급</span><span>총 수량</span><span>지급 완료</span><span></span></div>
     <div id="inventoryEditorRows" class="editor-rows"></div>
     <div class="editor-secondary"><button id="addPrize" class="btn btn-outline btn-small">＋ 상품 추가</button><span>최대 16종 · 남은 수량 0이면 모든 룰렛에서 자동 제외</span></div>

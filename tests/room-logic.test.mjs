@@ -123,7 +123,7 @@ for (const mode of ['stock', 'grade']) {
   assert.throws(() => L.draw(s, { requestId: 'x' }, Math.random), /요청 번호/);
 }
 
-// 'stock' mode: the five prizes run down together, so late visitors still find every grade.
+// 'stock' mode: better grades are always rarer, so keycaps never run out first and every grade lasts most of the event.
 // 'grade' mode with this list: top prizes pile up at the end (why 'stock' is the default).
 // Seeded random so this statistical check gives the same answer every run.
 function seeded(seed) { return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
@@ -134,7 +134,18 @@ function halfway(mode) {
   return s.inventory.map(r => (r.limit - r.issued) / r.limit);
 }
 const st = halfway('stock'), gr = halfway('grade');
-for (const left of st) assert.ok(left > 0.35 && left < 0.65, 'stock mode: about half of each prize left at mid-event ' + st.map(x => x.toFixed(2)));
+for (const left of st) assert.ok(left > 0.2 && left < 0.85, 'stock mode: every prize still in play at mid-event ' + st.map(x => x.toFixed(2)));
+assert.ok(st.every((x, i) => i === 0 || st[0] > x), 'stock mode: keycaps (grade 1) have the most left at mid-event ' + st.map(x => x.toFixed(2)));
+// At every shake power, first-draw odds rise from grade 1 (rarest) to grade 5.
+{
+  const C = (await import('../public/roulette-core.js')).default;
+  const s = room();
+  for (const peak of [0, 30, 50, 70, 100]) {
+    const w = s.inventory.map(r => r.limit * C.STOCK_BOOST[C.rewardTier(peak)][r.grade - 1]);
+    const byGrade = [1,2,3,4,5].map(g => w.filter((_, i) => s.inventory[i].grade === g).reduce((a, b) => a + b, 0));
+    for (let g = 1; g < 5; g++) assert.ok(byGrade[g - 1] < byGrade[g], `power ${peak}: grade ${g} rarer than grade ${g + 1}`);
+  }
+}
 assert.ok(gr[0] > 0.8, 'grade mode: most keycaps still left at mid-event');
 console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩): stock', st.map(x => x.toFixed(2)).join(' '), '| grade', gr.map(x => x.toFixed(2)).join(' '));
 // Shaking harder still helps in stock mode.

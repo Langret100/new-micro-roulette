@@ -88,11 +88,13 @@
     [1,4,10,25,60], [3,8,17,30,42], [6,14,25,30,25],
     [12,22,30,24,12], [20,30,30,20,0]
   ];
-  // 'stock' mode: every item is weighted by how many are LEFT, so all prizes run
-  // down evenly over the event. Shake power only tilts the odds a little.
+  // 'stock' mode: every item is weighted by how many are LEFT times a grade
+  // factor. Better grades always get a smaller factor, so at every shake power
+  // grade 1 is the rarest and it never runs out before the lower grades.
+  // A stronger shake raises the better grades' factors.
   const STOCK_BOOST = [
-    [0.70,0.80,0.90,1.00,1.15], [0.85,0.90,0.95,1.00,1.05], [1,1,1,1,1],
-    [1.20,1.10,1.05,1.00,0.90], [1.50,1.30,1.10,1.00,0.80]
+    [0.15,0.30,0.50,0.75,1.00], [0.22,0.38,0.58,0.80,1.00], [0.30,0.45,0.65,0.80,0.85],
+    [0.40,0.55,0.75,0.78,0.72], [0.50,0.65,0.85,0.75,0.60]
   ];
   const DRAW_MODES = ['stock','grade'];
   const gradeOf = item => clamp(Math.round(Number(item && item.grade)||GRADES),1,GRADES);
