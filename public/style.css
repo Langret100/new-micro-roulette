@@ -918,6 +918,13 @@ body::before,.wheel-section::before{background:none!important;opacity:0!importan
 .server-form label small{color:#a99cc9;font-size:11px}
 .server-form input{min-width:0;background:#180d37;color:#fff4d8;border:1px solid #7964a4;border-radius:8px;padding:8px 9px;font:inherit;font-size:13px}
 @media(max-width:580px){.server-form{grid-template-columns:1fr}}
+.admin-form label{display:block;margin-bottom:6px;font-size:12px;color:#d0c5ef}
+.admin-form>div{display:flex;gap:8px}
+.admin-form input{flex:1;min-width:0;min-height:44px;background:#180d37;color:#fff4d8;border:1px solid #7964a4;border-radius:8px;padding:8px 12px;font:inherit;font-size:16px}
+.admin-form .btn{min-height:44px;padding:8px 18px}
+#adminLock{margin-top:10px}
+.admin-form[hidden],#adminTools[hidden],#editBtn[hidden]{display:none}
+.inventory-note.invalid{color:#ff9f9f}
 .history-item.mine b::after{content:' · 이 룰렛';font-weight:600;font-size:11px;color:#9fe9c9}
 .mode-line{display:flex;align-items:center;gap:10px;margin:6px 0 4px;font-size:14px;color:#ffeaba}
 .mode-line select{background:#180d37;color:#ffeaba;border:1px solid #7964a4;border-radius:8px;padding:7px 8px;font:inherit}

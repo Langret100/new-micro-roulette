@@ -79,12 +79,21 @@
         <div class="ble-diagnostics"><strong>📡 실제 기기 수신 점검</strong><div id="bleDiagnostics" role="status">미연결 · 캡슐 연결 후 X/Y/Z 수치가 변하는지 확인하세요.</div><a class="btn btn-outline" href="microbit/roulette-accelerometer.hex" download="roulette-accelerometer.hex">⬇ 전용 HEX 받기 (페어링 불필요)</a></div>
       </section>
 
+      <section class="panel admin-panel">
+        <div class="panel-heading"><h2>행사 재고 관리</h2></div>
+        <form id="adminForm" class="admin-form"><label for="adminCode">관리자 코드</label><div><input id="adminCode" type="password" maxlength="200" autocomplete="off" spellcheck="false" placeholder="코드를 입력하세요"><button id="adminUnlock" class="btn btn-secondary" type="submit">확인</button></div></form>
+        <div id="adminTools" hidden>
+          <div class="tool-buttons"><button id="adminEdit" class="btn btn-secondary" type="button">✎ 경품 목록·재고 수정</button><button id="adminReset" class="btn btn-outline" type="button">↺ 행사 재고 초기화</button></div>
+          <button id="adminLock" class="link-btn muted" type="button">🔒 다시 잠그기</button>
+        </div>
+        <p id="adminNote" class="inventory-note" role="status">코드를 넣으면 경품 목록과 수량을 고치거나 재고를 처음으로 되돌릴 수 있어요.</p>
+      </section>
+
       <section class="panel server-panel">
         <div class="panel-heading"><h2>공유 서버 <span>SHARED</span></h2></div>
         <div id="serverDiagnostics" class="server-diagnostics" role="status">서버 연결 중…</div>
         <div class="server-form">
           <label>방 코드<input id="roomInput" type="text" maxlength="32" autocomplete="off" spellcheck="false" placeholder="main"></label>
-          <label>관리 키(경품 수정용)<input id="keyInput" type="password" maxlength="200" autocomplete="off" placeholder="추첨만 할 땐 비워 두세요"></label>
           <label>이 룰렛 이름<input id="deviceInput" type="text" maxlength="24" autocomplete="off" placeholder="예: 1번 룰렛"></label>
           <label>서버 주소 <small>(비우면 이 사이트)</small><input id="serverInput" type="url" autocomplete="off" spellcheck="false" placeholder="https://micro-roulette.○○.workers.dev"></label>
         </div>
@@ -93,7 +102,7 @@
       </section>
 
       <section class="panel prize-panel">
-        <div class="panel-heading"><h2>상품 명단 <small id="prizeCount">8종</small></h2><button id="editBtn" class="link-btn">⚙ 상품·재고 관리</button></div>
+        <div class="panel-heading"><h2>상품 명단 <small id="prizeCount">8종</small></h2><button id="editBtn" class="link-btn" hidden>⚙ 목록·재고 수정</button></div>
         <p id="prizeSource" class="reward-source">기본 명단 불러오는 중</p>
         <div class="inventory-summary"><span id="activeCount">🎯 진행 8종</span><span id="issuedCount">🎁 지급 0개</span></div>
         <div id="prizePills" class="prize-pills"></div>

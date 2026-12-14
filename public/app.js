@@ -130,20 +130,20 @@
   }
   // ===== Shared stock server =====
   // Every roulette just opens the same address; room defaults to 'main' and each device names itself.
-  // The key is asked for only when someone changes prizes, stock or records.
+  // The operator code unlocks prize/stock changes. It stays in memory only (never saved on the
+  // Whalebook) and locks again 10 minutes after its last use, because players use these screens.
   const Shared=(()=>{
     const params=new URLSearchParams(location.search);
     const hash=new URLSearchParams(location.hash.replace(/^#/,''));
     const cleanRoom=v=>String(v||'').trim().toLowerCase().replace(/[^a-z0-9-]/g,'').slice(0,32);
     if(params.get('room'))save('roulette-room',cleanRoom(params.get('room')));
-    if(hash.get('key'))save('roulette-key',hash.get('key'));
     if(hash.get('room'))save('roulette-room',cleanRoom(hash.get('room')));
     if(params.get('server'))save('roulette-server',params.get('server'));
     if(params.get('device'))save('roulette-device',String(params.get('device')).slice(0,24));
     if(location.hash){try{window.history.replaceState(null,'',location.pathname+location.search);}catch(_){}}
     const cfg={
       room:cleanRoom(load('roulette-room','main'))||'main',
-      key:String(load('roulette-key','')||''),
+      key:'',
       server:String(load('roulette-server','')||'').trim().replace(/\/+$/,''),
       device:String(load('roulette-device','')||'')
     };
@@ -262,7 +262,7 @@
     function markLoaded(state){stateLoaded=true;seedIfEmpty(state);}
     function updateConfig(next){
       Object.assign(cfg,next);cfg.room=cleanRoom(cfg.room)||'main';
-      save('roulette-room',cfg.room);save('roulette-key',cfg.key);save('roulette-server',cfg.server);save('roulette-device',cfg.device);
+      save('roulette-room',cfg.room);save('roulette-server',cfg.server);save('roulette-device',cfg.device);
       stateLoaded=false;serverVersion=-1;lastError='';retry=0;connect();
     }
     function shareLink(){
@@ -272,20 +272,37 @@
       const text=q.toString();
       return location.origin+location.pathname+(text?'?'+text:'');
     }
-    // Prize/stock/record changes need the operator key; ask for it here, once per Whalebook.
+    try{localStorage.removeItem('roulette-key');}catch(_){} // older versions kept the code on the device
+    let lockTimer=null;
+    function setKey(key){
+      cfg.key=key;clearTimeout(lockTimer);lockTimer=key?setTimeout(()=>setKey(''),600000):null;
+      renderAdmin();
+    }
+    // Ask the server whether the code is right.
+    async function unlock(code){
+      const before=cfg.key;cfg.key=code;
+      try{await request('check',{timeoutMs:6000});setKey(code);}catch(e){cfg.key=before;throw e;}
+    }
+    // Prize/stock/record changes need the operator code; ask for it if it was not typed in the panel yet.
     async function adminRequest(path,opts={}){
       for(let attempt=0;;attempt++){
         if(!cfg.key){
-          const typed=(prompt(attempt?'관리 키가 맞지 않아요. 다시 넣어 주세요.':'경품·재고를 바꾸려면 관리 키(ACCESS_KEY)를 넣어 주세요.')||'').trim();
-          if(!typed){const e=new Error('관리 키를 넣지 않아 취소했어요.');e.status=-1;e.code='no-key';throw e;}
-          cfg.key=typed;save('roulette-key',cfg.key);
+          const typed=(prompt(attempt?'관리자 코드가 맞지 않아요. 다시 넣어 주세요.':'관리자 코드를 넣어 주세요.')||'').trim();
+          if(!typed){const e=new Error('관리자 코드를 넣지 않아 취소했어요.');e.status=-1;e.code='no-key';throw e;}
+          cfg.key=typed;
         }
-        try{return await request(path,opts);}
-        catch(e){if(e.status===401&&attempt<2){cfg.key='';save('roulette-key','');continue;}throw e;}
+        try{const data=await request(path,opts);setKey(cfg.key);return data;}
+        catch(e){if(e.status===401){setKey('');if(attempt<2)continue;}throw e;}
       }
     }
-    return {cfg,request,adminRequest,connect,ready,renderStatus,queueCancel,flushCancels,markLoaded,updateConfig,shareLink};
+    return {cfg,request,adminRequest,unlock,setKey,connect,ready,renderStatus,queueCancel,flushCancels,markLoaded,updateConfig,shareLink};
   })();
+  function renderAdmin(){
+    const open=!!Shared.cfg.key;
+    $('adminForm').hidden=open;$('adminTools').hidden=!open;$('editBtn').hidden=!open;
+    $('adminNote').classList.remove('invalid');
+    $('adminNote').textContent=open?'✓ 확인됐어요. 10분 동안 쓰지 않으면 저절로 잠겨요.':'코드를 넣으면 경품 목록과 수량을 고치거나 재고를 처음으로 되돌릴 수 있어요.';
+  }
   function myLastRecord(){return history.find(r=>r.device===Shared.cfg.device)||null;}
   function onConnectionChange(){
     if(game.state==='ready'&&!pendingReveal&&!isTesting)setHeadline('ready');
@@ -1125,7 +1142,24 @@
       if(soundTestToken===token)$('soundDiagnostic').textContent=`✓ 효과음 ${SOUND_FILES.length}종 시연 완료 · 모두 재생됨`;
     }finally{soundTestBusy=false;button.disabled=false;}
   });
-  $('editBtn').addEventListener('click',openEditor);
+  $('editBtn').addEventListener('click',openEditor);$('adminEdit').addEventListener('click',openEditor);
+  $('adminForm').addEventListener('submit',async event=>{
+    event.preventDefault();
+    const input=$('adminCode'),button=$('adminUnlock'),note=$('adminNote'),code=input.value.trim();
+    if(!code){input.focus();return;}
+    button.disabled=true;note.classList.remove('invalid');note.textContent='확인하는 중…';
+    try{await Shared.unlock(code);input.value='';}
+    catch(e){note.classList.add('invalid');note.textContent=e.status===401?'관리자 코드가 맞지 않아요.':e.status===0?'서버에 연결할 수 없어요. 인터넷을 확인해 주세요.':e.message;input.select();}
+    finally{button.disabled=false;}
+  });
+  $('adminLock').addEventListener('click',()=>Shared.setKey(''));
+  $('adminReset').addEventListener('click',async()=>{
+    if(!confirm('행사 재고를 초기화할까요?\n\n· 모든 경품의 지급 수량이 0으로 돌아가요.\n· 모든 룰렛의 당첨 기록이 지워져요.\n· 경품 목록과 총 수량은 그대로예요.'))return;
+    const button=$('adminReset');button.disabled=true;
+    try{await Shared.adminRequest('reset-stock',{method:'POST',body:{},timeoutMs:6000});showWarning('✓ 행사 재고를 초기화했어요. 모든 룰렛에 적용됩니다.');}
+    catch(e){showWarning('초기화하지 못했어요: '+e.message);}
+    finally{button.disabled=false;}
+  });
   $('closeEditor').addEventListener('click',closeEditor);
   $('editOverlay').addEventListener('click',e=>{if(e.target===$('editOverlay'))closeEditor();});
   $('savePrizes').addEventListener('click',savePrizes);
@@ -1222,16 +1256,16 @@
       setTimeout(()=>URL.revokeObjectURL(url),10000);
     }catch(e){showWarning('기록을 받지 못했어요: '+e.message);}
   });
-  // Shared-server settings (room code, operator key, this roulette's name, optional server address).
+  // Shared-server settings (room code, this roulette's name, optional server address).
   function fillServerForm(){
-    $('roomInput').value=Shared.cfg.room;$('keyInput').value=Shared.cfg.key;
+    $('roomInput').value=Shared.cfg.room;
     $('deviceInput').value=Shared.cfg.device;$('serverInput').value=Shared.cfg.server;
   }
   fillServerForm();
   $('serverSave').addEventListener('click',()=>{
     if(drawInFlight||game.state==='choosing'){showWarning('추첨 결과를 받는 중에는 바꿀 수 없어요.');return;}
     const device=$('deviceInput').value.trim().slice(0,24);
-    Shared.updateConfig({room:$('roomInput').value,key:$('keyInput').value.trim(),device:device||Shared.cfg.device,server:$('serverInput').value.trim().replace(/\/+$/,'')});
+    Shared.updateConfig({room:$('roomInput').value,device:device||Shared.cfg.device,server:$('serverInput').value.trim().replace(/\/+$/,'')});
     fillServerForm();inventory=[];history=[];roundSlots=[];nextRound();renderPrizes();renderHistory();resizeCanvas();
     showWarning('공유 서버 설정을 저장했어요. 다시 연결합니다.');
   });

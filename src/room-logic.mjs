@@ -165,6 +165,14 @@ export function initialize(state, body) {
   return { ok: true };
 }
 
+/** Start the event over: same prizes and quantities, nothing given out, no records. */
+export function resetStock(state) {
+  state.inventory.forEach(row => { row.issued = 0; });
+  state.history = [];
+  touch(state);
+  return { ok: true };
+}
+
 export function clearHistory(state) {
   state.history = [];
   touch(state);

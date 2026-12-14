@@ -59,6 +59,7 @@ export class RouletteRoom extends DurableObject {
       inventory: body => Logic.saveInventory(this.state, body),
       replace: body => Logic.replaceAll(this.state, body),
       init: body => Logic.initialize(this.state, body),
+      'reset-stock': () => Logic.resetStock(this.state),
       'clear-history': () => Logic.clearHistory(this.state),
     };
     const handler = handlers[action];

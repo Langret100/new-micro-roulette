@@ -150,4 +150,14 @@ console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩)
   assert.ok(hard > soft * 1.4, `hard shake gives grade 1–2 more often (${soft} vs ${hard} of 20000)`);
   console.log(`grade 1–2 chance: soft ${(soft / 200).toFixed(1)}% → hard ${(hard / 200).toFixed(1)}%`);
 }
+// Event reset: nothing given out, no records, same prizes and quantities.
+{
+  const s = room();
+  for (let i = 0; i < 20; i++) L.draw(s, { requestId: rid(), slotIds: ids(s), peak: 50 }, Math.random);
+  const before = s.inventory.map(r => [r.name, r.grade, r.limit]), version = s.version;
+  assert.equal(L.resetStock(s).ok, true);
+  assert.ok(s.inventory.every(r => r.issued === 0) && s.history.length === 0 && s.version > version);
+  assert.deepEqual(s.inventory.map(r => [r.name, r.grade, r.limit]), before);
+  assert.equal(L.draw(s, { requestId: rid(), slotIds: ids(s), peak: 50 }, Math.random).ok, true);
+}
 console.log('PASS: shared room — exact stock under 8-way races, retry-safe draws, voided rounds, stale wheels, live editing, undo, draw modes');

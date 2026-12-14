@@ -52,6 +52,8 @@ export default {
       if (!sameKey(key, env.ACCESS_KEY)) return json({ ok: false, error: 'bad-key', message: '관리 키가 맞지 않아요.' }, 401);
     }
 
+    if (action === 'check') return json({ ok: true }); // the operator code typed in the panel is right
+
     const room = match[1].toLowerCase();
     const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
     const inner = new URL('https://room/' + action);
