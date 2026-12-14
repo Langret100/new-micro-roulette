@@ -129,7 +129,8 @@
     $('stageToast').textContent=message;$('stageToast').hidden=!message;
   }
   // ===== Shared stock server =====
-  // Settings live on each Whalebook. A link like  https://…/?room=main#key=XXXX  fills them in once.
+  // Every roulette just opens the same address; room defaults to 'main' and each device names itself.
+  // The key is asked for only when someone changes prizes, stock or records.
   const Shared=(()=>{
     const params=new URLSearchParams(location.search);
     const hash=new URLSearchParams(location.hash.replace(/^#/,''));
@@ -150,9 +151,8 @@
     let ws=null,wsOpen=false,wsTimer=null,pingTimer=null,pollTimer=null,lastMessageAt=0,lastHttpOkAt=0,retry=0,stateLoaded=false;
     let lastError='',seeding=false,generation=0;
     const base=()=>(cfg.server||location.origin)+'/api/rooms/'+encodeURIComponent(cfg.room);
-    const ready=()=>stateLoaded&&!!cfg.key&&(wsOpen||performance.now()-lastHttpOkAt<7000);
+    const ready=()=>stateLoaded&&(wsOpen||performance.now()-lastHttpOkAt<7000);
     function statusText(){
-      if(!cfg.key)return '접속 키 필요';
       if(ready())return `서버 연결됨 · 방 ${cfg.room}`+(serverScreens?` · ${serverScreens}대`:'');
       return lastError||'서버 연결 중…';
     }
@@ -172,7 +172,7 @@
       const timer=setTimeout(()=>controller.abort(),timeoutMs);
       try{
         const response=await fetch(base()+'/'+path,{method,signal:controller.signal,cache:'no-store',
-          headers:{'Content-Type':'application/json','X-Roulette-Key':cfg.key},body:body===undefined?undefined:JSON.stringify(body)});
+          headers:Object.assign({'Content-Type':'application/json'},cfg.key?{'X-Roulette-Key':cfg.key}:{}),body:body===undefined?undefined:JSON.stringify(body)});
         let data=null;try{data=await response.json();}catch(_){}
         if(!response.ok){
           const error=new Error(data?.message||('서버 오류 '+response.status));
@@ -184,7 +184,6 @@
       }catch(error){
         if(error.name==='AbortError'){const e=new Error('서버 응답 시간 초과');e.status=0;throw e;}
         if(error.status===undefined)error.status=0;
-        if(error.status===401||error.status===503){lastError=error.message;renderStatus();}
         throw error;
       }finally{clearTimeout(timer);}
     }
@@ -196,7 +195,7 @@
     function startPolling(){
       if(pollTimer!==null)return;
       pollTimer=setInterval(async()=>{
-        if(wsOpen||!cfg.key)return;
+        if(wsOpen)return;
         try{await request('state');lastError='';flushCancels();}catch(e){if(e.status===0)lastError='서버에 연결할 수 없어요';}
         renderStatus();onConnectionChange();
       },3000);
@@ -206,10 +205,9 @@
       clearTimeout(wsTimer);clearInterval(pingTimer);
       if(ws){try{ws.onclose=null;ws.close();}catch(_){}ws=null;}
       wsOpen=false;renderStatus();
-      if(!cfg.key){lastError='접속 키 필요';renderStatus();onConnectionChange();return;}
       startPolling();
       let socket;
-      try{socket=new WebSocket(base().replace(/^http/,'ws')+'/ws?key='+encodeURIComponent(cfg.key));}
+      try{socket=new WebSocket(base().replace(/^http/,'ws')+'/ws');}
       catch(_){lastError='서버 주소를 확인해 주세요';renderStatus();scheduleReconnect();return;}
       ws=socket;
       socket.onopen=()=>{if(gen!==generation)return;wsOpen=true;retry=0;lastError='';lastMessageAt=performance.now();
@@ -227,7 +225,7 @@
       socket.onclose=()=>{
         if(gen!==generation)return;
         const was=wsOpen;wsOpen=false;clearInterval(pingTimer);
-        if(!was&&!stateLoaded)request('state').catch(e=>{lastError=e.status===401?e.message:'서버에 연결할 수 없어요';renderStatus();});
+        if(!was&&!stateLoaded)request('state').catch(e=>{lastError='서버에 연결할 수 없어요';renderStatus();});
         renderStatus();onConnectionChange();scheduleReconnect();
       };
       socket.onerror=()=>{};
@@ -268,10 +266,25 @@
       stateLoaded=false;serverVersion=-1;lastError='';retry=0;connect();
     }
     function shareLink(){
-      const origin=cfg.server&&cfg.server!==location.origin?location.origin+location.pathname+'?server='+encodeURIComponent(cfg.server)+'&room=':location.origin+location.pathname+'?room=';
-      return origin+encodeURIComponent(cfg.room)+'#key='+encodeURIComponent(cfg.key);
+      const q=new URLSearchParams();
+      if(cfg.server&&cfg.server!==location.origin)q.set('server',cfg.server);
+      if(cfg.room!=='main')q.set('room',cfg.room);
+      const text=q.toString();
+      return location.origin+location.pathname+(text?'?'+text:'');
     }
-    return {cfg,request,connect,ready,renderStatus,queueCancel,flushCancels,markLoaded,updateConfig,shareLink};
+    // Prize/stock/record changes need the operator key; ask for it here, once per Whalebook.
+    async function adminRequest(path,opts={}){
+      for(let attempt=0;;attempt++){
+        if(!cfg.key){
+          const typed=(prompt(attempt?'관리 키가 맞지 않아요. 다시 넣어 주세요.':'경품·재고를 바꾸려면 관리 키(ACCESS_KEY)를 넣어 주세요.')||'').trim();
+          if(!typed){const e=new Error('관리 키를 넣지 않아 취소했어요.');e.status=-1;e.code='no-key';throw e;}
+          cfg.key=typed;save('roulette-key',cfg.key);
+        }
+        try{return await request(path,opts);}
+        catch(e){if(e.status===401&&attempt<2){cfg.key='';save('roulette-key','');continue;}throw e;}
+      }
+    }
+    return {cfg,request,adminRequest,connect,ready,renderStatus,queueCancel,flushCancels,markLoaded,updateConfig,shareLink};
   })();
   function myLastRecord(){return history.find(r=>r.device===Shared.cfg.device)||null;}
   function onConnectionChange(){
@@ -389,7 +402,7 @@
       $('stageStatus').textContent='🎡 첫 1초는 자유롭게! 이후 3·2·1 카운트다운!';
     }else if(phase==='ready'&&!Shared.ready()){
       $('mainTitle').innerHTML='공유 서버에 <em>연결 중…</em>';
-      $('hint').textContent=Shared.cfg.key?'인터넷 연결을 확인해 주세요. 연결되면 바로 시작해요.':'운영 → 공유 서버에서 접속 키를 넣어 주세요.';
+      $('hint').textContent='인터넷 연결을 확인해 주세요. 연결되면 바로 시작해요.';
       $('stageStatus').textContent='⏳ 서버와 연결되면 추첨을 시작할 수 있어요.';
     }else if(!roundSlots.length){
       $('mainTitle').innerHTML='오늘의 상품 <em>모두 소진!</em>';
@@ -1058,7 +1071,7 @@
       const rows=gatherEditor();
       Stock.normalizeInventory(rows); // validate before sending
       button.disabled=true;$('editorHelp').classList.remove('invalid');$('editorHelp').textContent='공유 서버에 저장 중…';
-      await Shared.request('inventory',{method:'PUT',body:{rows,drawMode:$('drawMode').value,source:`${Shared.cfg.device}에서 수정`},timeoutMs:6000});
+      await Shared.adminRequest('inventory',{method:'PUT',body:{rows,drawMode:$('drawMode').value,source:`${Shared.cfg.device}에서 수정`},timeoutMs:6000});
       $('editOverlay').hidden=true;nextRound();renderPrizes();resizeCanvas();
       showWarning('✓ 상품·재고를 저장했어요. 모든 룰렛에 적용됩니다.');
     }catch(e){$('editorHelp').textContent=(e.status===0?'서버에 연결할 수 없어 저장하지 못했어요. ':'')+e.message;$('editorHelp').classList.add('invalid');}
@@ -1159,7 +1172,7 @@
       const imported=Stock.normalizeInventory(rows);
       if(!confirm(`상품 ${imported.length}종과 지급 수량을 불러올까요? 모든 룰렛의 상품·재고·당첨 기록을 교체합니다.`))return;
       cancelTimers();bonusQueued=false;bonusRound=false;
-      await Shared.request('replace',{method:'POST',body:{inventory:imported,drawMode:backup.drawMode,source:'백업 불러오기'},timeoutMs:6000});
+      await Shared.adminRequest('replace',{method:'POST',body:{inventory:imported,drawMode:backup.drawMode,source:'백업 불러오기'},timeoutMs:6000});
       const container=$('inventoryEditorRows');container.replaceChildren();inventory.forEach(row=>container.append(editorRow({...row,baseIssued:row.issued})));
       $('editorHelp').classList.remove('invalid');$('editorHelp').textContent=`✓ 상품 ${inventory.length}종 불러오기 완료 · 지급 수량 포함 · 모든 룰렛에 적용됨`;
       nextRound();renderHistory();renderPrizes();resizeCanvas();
@@ -1190,17 +1203,17 @@
     if(!last){showWarning('이 기기에서 나온 당첨 기록이 없어요.');return;}
     if(!confirm(`이 기기(${Shared.cfg.device})의 마지막 당첨 '${last.prize}' 지급 1건을 취소하고 재고를 1개 돌려놓을까요?`))return;
     try{
-      await Shared.request('undo',{method:'POST',body:{recordId:last.id}});
+      await Shared.adminRequest('undo',{method:'POST',body:{recordId:last.id}});
       nextRound();showWarning(`'${last.prize}' 지급을 취소하고 재고 1개를 복구했습니다.`);
     }catch(e){showWarning('취소하지 못했어요: '+e.message);}
   });
   $('clearHistory').addEventListener('click',async()=>{
     if(!history.length||!confirm('모든 룰렛의 당첨 기록을 지울까요? 지급 수량(재고)은 그대로예요. 필요하면 먼저 CSV로 받아 두세요.'))return;
-    try{await Shared.request('clear-history',{method:'POST',body:{}});}catch(e){showWarning('기록을 지우지 못했어요: '+e.message);}
+    try{await Shared.adminRequest('clear-history',{method:'POST',body:{}});}catch(e){showWarning('기록을 지우지 못했어요: '+e.message);}
   });
   $('exportHistory').addEventListener('click',async()=>{
     try{
-      const data=await Shared.request('history',{timeoutMs:8000});
+      const data=await Shared.adminRequest('history',{timeoutMs:8000});
       const esc=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
       const lines=[['시각','룰렛','상품','등급','최고속도','흔들기','방식'].map(esc).join(',')]
         .concat(data.history.slice().reverse().map(r=>[new Date(r.time).toLocaleString('ko-KR'),r.device,r.prize,r.grade,r.peak,r.shakes,r.manual?'손으로':'흔들기'].map(esc).join(',')));
@@ -1209,7 +1222,7 @@
       setTimeout(()=>URL.revokeObjectURL(url),10000);
     }catch(e){showWarning('기록을 받지 못했어요: '+e.message);}
   });
-  // Shared-server settings (room code, access key, this roulette's name, optional server address).
+  // Shared-server settings (room code, operator key, this roulette's name, optional server address).
   function fillServerForm(){
     $('roomInput').value=Shared.cfg.room;$('keyInput').value=Shared.cfg.key;
     $('deviceInput').value=Shared.cfg.device;$('serverInput').value=Shared.cfg.server;
@@ -1224,7 +1237,7 @@
   });
   $('copyLink').addEventListener('click',async()=>{
     const link=Shared.shareLink();
-    try{await navigator.clipboard.writeText(link);showWarning('설정 링크를 복사했어요. 다른 웨일북에서 이 링크를 열면 방·키가 자동으로 들어가요. (키가 들어 있으니 참가자에게 보이지 않게 해 주세요)');}
+    try{await navigator.clipboard.writeText(link);showWarning('접속 링크를 복사했어요. 다른 웨일북에서 이 링크를 열기만 하면 같은 재고로 함께 돌아가요.');}
     catch(_){prompt('이 링크를 다른 웨일북에서 여세요:',link);}
   });
   document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('editOverlay').hidden)closeEditor();else if(!presentation)setOperator(false);}});

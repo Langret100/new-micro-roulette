@@ -11,6 +11,9 @@ const CORS = {
   'Access-Control-Max-Age': '86400',
 };
 
+// Actions every roulette may use without a key. 'init' only fills an empty room once.
+const PUBLIC_ACTIONS = new Set(['ws', 'state', 'draw', 'cancel', 'init']);
+
 export function json(data, status = 200, headers = {}) {
   return new Response(JSON.stringify(data), {
     status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...CORS, ...headers },
@@ -38,16 +41,20 @@ export default {
 
     const match = url.pathname.match(/^\/api\/rooms\/([A-Za-z0-9-]{1,32})\/([a-z-]+)$/);
     if (!match) return json({ ok: false, error: 'not-found', message: '알 수 없는 주소입니다.' }, 404);
-    if (!env.ACCESS_KEY) {
-      return json({ ok: false, error: 'no-key-configured', message: '서버에 ACCESS_KEY 비밀값이 설정되지 않았습니다. 배포 안내의 "접속 키 설정"을 따라 주세요.' }, 503);
+    // Drawing is open to anyone who has the address: every roulette just opens the same link.
+    // The key (ACCESS_KEY secret) is only needed to change prizes, stock or records.
+    const action = match[2];
+    if (!PUBLIC_ACTIONS.has(action)) {
+      if (!env.ACCESS_KEY) {
+        return json({ ok: false, error: 'no-key-configured', message: '서버에 ACCESS_KEY가 없어 경품·재고 수정이 잠겨 있어요. 클라우드플레어 Worker의 Settings → Variables and Secrets에서 ACCESS_KEY를 추가해 주세요. (추첨은 그대로 됩니다)' }, 403);
+      }
+      const key = request.headers.get('X-Roulette-Key') || url.searchParams.get('key');
+      if (!sameKey(key, env.ACCESS_KEY)) return json({ ok: false, error: 'bad-key', message: '관리 키가 맞지 않아요.' }, 401);
     }
-    // Browsers cannot add headers to a WebSocket, so the socket sends the key in the query string.
-    const key = request.headers.get('X-Roulette-Key') || url.searchParams.get('key');
-    if (!sameKey(key, env.ACCESS_KEY)) return json({ ok: false, error: 'bad-key', message: '접속 키가 맞지 않습니다. 운영 → 공유 서버에서 키를 확인해 주세요.' }, 401);
 
     const room = match[1].toLowerCase();
     const stub = env.ROOMS.get(env.ROOMS.idFromName(room));
-    const inner = new URL('https://room/' + match[2]);
+    const inner = new URL('https://room/' + action);
     inner.searchParams.set('room', room);
     const response = await stub.fetch(new Request(inner, request));
     if (response.webSocket) return response;

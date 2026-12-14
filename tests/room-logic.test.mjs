@@ -125,9 +125,12 @@ for (const mode of ['stock', 'grade']) {
 
 // 'stock' mode: the five prizes run down together, so late visitors still find every grade.
 // 'grade' mode with this list: top prizes pile up at the end (why 'stock' is the default).
+// Seeded random so this statistical check gives the same answer every run.
+function seeded(seed) { return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 function halfway(mode) {
   const s = room(undefined, mode);
-  for (let i = 0; i < 382; i++) L.draw(s, { requestId: rid(), slotIds: ids(s), peak: 60 }, Math.random);
+  const random = seeded(20261214);
+  for (let i = 0; i < 382; i++) L.draw(s, { requestId: rid(), slotIds: ids(s), peak: 60 }, random);
   return s.inventory.map(r => (r.limit - r.issued) / r.limit);
 }
 const st = halfway('stock'), gr = halfway('grade');

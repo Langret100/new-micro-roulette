@@ -22,7 +22,7 @@ const api = (path, opts = {}) => fetch(`${BASE}/api/rooms/${ROOM}/${path}`, {
   body: opts.body ? JSON.stringify(opts.body) : undefined }).then(r => r.json());
 
 function whalebook(name) {
-  const dom = new JSDOM(html, { url: `${BASE}/?room=${ROOM}&device=${encodeURIComponent(name)}#key=${KEY}`, runScripts: 'outside-only', pretendToBeVisual: true });
+  const dom = new JSDOM(html, { url: `${BASE}/?room=${ROOM}`, runScripts: 'outside-only', pretendToBeVisual: true });
   const w = dom.window;
   w.fetch = (u, o) => fetch(new URL(String(u), w.location.href), o);
   w.WebSocket = WebSocket;
@@ -31,6 +31,8 @@ function whalebook(name) {
   w.HTMLCanvasElement.prototype.getContext = () => ctx;
   w.HTMLElement.prototype.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 600, right: 600, bottom: 600 });
   w.confirm = () => true;
+  w.prompt = () => KEY; // operator types the key only when editing/undoing
+  w.localStorage.setItem('roulette-device', JSON.stringify(name));
   // micro:bit mock (same GATT shape as the original browser test)
   const listeners = new Map();
   const data = { value: new w.DataView(new w.ArrayBuffer(6)), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {}, async startNotifications() { return this; }, async stopNotifications() {} };
