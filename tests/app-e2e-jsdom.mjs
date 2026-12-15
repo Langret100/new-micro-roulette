@@ -34,18 +34,23 @@ function whalebook(name) {
   w.prompt = () => KEY; // operator types the key only when editing/undoing
   w.localStorage.setItem('roulette-device', JSON.stringify(name));
   // micro:bit mock (same GATT shape as the original browser test)
-  const listeners = new Map();
+  const listeners = new Map(); const power = { off: false };
   const data = { value: new w.DataView(new w.ArrayBuffer(6)), addEventListener: (n, f) => listeners.set(n, f), removeEventListener() {}, async startNotifications() { return this; }, async stopNotifications() {} };
   const service = { async getCharacteristic(u) { return u.startsWith('e95dca4b') ? data : { async writeValueWithResponse() {} }; } };
   const dev = { listeners: new Map(), addEventListener(k, f) { this.listeners.set(k, f); }, removeEventListener() {},
-    gatt: { connected: false, async connect() { this.connected = true; return { getPrimaryService: async () => service }; }, disconnect() { this.connected = false; } } };
+    gatt: { connected: false, async connect() { if (power.off) { const e = new Error('Unknown error when connecting'); e.name = 'NetworkError'; throw e; } this.connected = true; return { getPrimaryService: async () => service }; }, disconnect() { this.connected = false; } } };
   Object.defineProperty(w.navigator, 'bluetooth', { value: { requestDevice: async () => dev } });
-  const emit = (x, y, z) => { [x, y, z].forEach((v, i) => data.value.setInt16(i * 2, Math.round(v * 1000), true)); listeners.get('characteristicvaluechanged')?.({ target: data }); };
+  const emit = (x, y, z) => { if (!dev.gatt.connected || mute.on) return; [x, y, z].forEach((v, i) => data.value.setInt16(i * 2, Math.round(v * 1000), true)); listeners.get('characteristicvaluechanged')?.({ target: data }); };
+  // A real micro:bit streams samples all the time, also at rest.
+  const mute = { on: false }; let shaking = false;
+  setInterval(() => { if (!shaking) emit(0, 0, 1); }, 40);
+  // Radio drop: Chrome marks the link closed and fires gattserverdisconnected.
+  const drop = () => { dev.gatt.connected = false; dev.listeners.get('gattserverdisconnected')?.({ target: dev }); };
   const shake = (seconds = 1.6) => new Promise(resolve => {
-    const start = Date.now();
+    const start = Date.now(); shaking = true;
     const loop = setInterval(() => {
       const t = (Date.now() - start) / 1000;
-      if (t > seconds + 1) { clearInterval(loop); resolve(); return; }
+      if (t > seconds + 1) { clearInterval(loop); shaking = false; resolve(); return; }
       if (t > seconds) { emit(0, 0, 1); return; }
       const beat = Math.sin(t * 2 * Math.PI * 4.4), amp = 1.25 + Math.sin(t * 2.4) * .32;
       emit(beat * amp, Math.cos(t * 2 * Math.PI * 4.4) * .72, 1 + Math.sin(t * 2 * Math.PI * 8.8) * .43);
@@ -53,7 +58,7 @@ function whalebook(name) {
   });
   for (const code of scripts) w.eval(code);
   const $ = id => w.document.getElementById(id);
-  return { w, $, shake, diag: () => w.__rouletteDiagnostics(), close: () => w.close() };
+  return { w, $, shake, drop, mute, dev, power, diag: () => w.__rouletteDiagnostics(), close: () => w.close() };
 }
 
 // Seed a tiny room: 4 prizes in total.
@@ -66,6 +71,35 @@ assert.match(A.$('serverState').textContent, /서버 연결됨 · 방 e2e-/);
 // Connect the mocked micro:bits.
 A.$('connectBtn').click(); B.$('connectBtn').click();
 await until(() => A.diag().connected && B.diag().connected, 3000, 'ble connected');
+
+// Radio drop: A reconnects to the same micro:bit by itself, without the device chooser.
+let choosers = 0; const chooser = A.w.navigator.bluetooth.requestDevice;
+A.w.navigator.bluetooth.requestDevice = async (...a) => { choosers++; return chooser(...a); };
+A.drop();
+assert.equal(A.diag().connected, false);
+assert.match(A.$('connectionState').textContent, /다시 연결 중/);
+await until(() => A.diag().connected, 4000, 'A reconnected after a drop');
+assert.equal(choosers, 0, 'no chooser needed');
+// micro:bit switched off for a while: A keeps trying, then gets it back once it is on again.
+A.power.off = true; A.drop();
+await sleep(3500);
+assert.equal(A.diag().connected, false);
+assert.match(A.$('connectionState').textContent, /다시 연결 중/);
+A.power.off = false;
+await until(() => A.diag().connected, 9000, 'A reconnected once the micro:bit came back');
+// Data stops while Chrome still reports a link: A rebuilds it.
+A.mute.on = true;
+await until(() => !A.diag().connected, 7000, 'stalled link noticed');
+A.mute.on = false;
+await until(() => A.diag().connected, 6000, 'A reconnected after a stall');
+// Operator's own disconnect stays disconnected.
+A.$('connectBtn').click();
+await sleep(1500);
+assert.equal(A.diag().connected, false, 'manual disconnect is not undone');
+assert.match(A.$('connectionState').textContent, /미연결/);
+A.$('connectBtn').click();
+await until(() => A.diag().connected, 3000, 'A connected again by hand');
+console.log('micro:bit link: auto reconnect after drop and stall, manual disconnect respected');
 
 // Practice round on A: plays the whole show but never touches the shared stock.
 A.$('testBtn').click();

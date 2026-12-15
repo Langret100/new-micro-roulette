@@ -32,6 +32,7 @@
   let game=new WheelGame(Math.max(1,roundSlots.length),{maxShakeMs:spinDurationSec*1000});
   let device=null,characteristic=null,isConnecting=false,isTesting=false,demoRound=false,testTimer=null;
   let blePackets=0,bleLastPacketAt=0,bleRateAt=0,bleRateCount=0,bleRate=0,bleWatchdog=null,bleStreamWarned=false;
+  let linkGen=0,reconnecting=false,reconnectTimer=null,reconnectAttempt=0,reconnectDeadline=0,userDisconnect=false,deviceHadData=false,wakeLock=null;
   let autoTimer=null,countdownTimer=null,stingerTimer=null,legendTimer=null,lastFrameAt=performance.now(),lastDrawAngle=NaN,lastUiAt=-Infinity;
   let lastPointed=-1,lastTickAt=0,lastPlayedShake=0,lastPowerTier=0,lastPowerMessage=0,revealed=false;
   let pendingReveal=false,bonusQueued=false,bonusRound=false,drawInFlight=null,lastDraw=null;
@@ -394,7 +395,8 @@
     bleRate=Math.round((blePackets-bleRateCount)/windowSeconds);
     bleRateCount=blePackets;bleRateAt=now;
     $('bleLive').textContent=blePackets===0?'센서 수신 대기':age<1800?`✓ 센서 ${bleRate}회/초`:'⚠ 센서 신호 없음';
-    if(age>=2400&&(!bleStreamWarned||$('stageToast').hidden)){
+    if((blePackets>0||deviceHadData)&&age>=STALL_MS){restartStalledLink();return;}
+    if(blePackets===0&&!deviceHadData&&age>=2400&&(!bleStreamWarned||$('stageToast').hidden)){
       bleStreamWarned=true;
       showWarning('블루투스 연결은 되었지만 가속도 데이터가 도착하지 않습니다. 마이크로비트에 가속도 Bluetooth 서비스를 설치했는지 확인하세요.');
     }
@@ -407,9 +409,11 @@
   }
   function connected(){return !!device && !!device.gatt && device.gatt.connected && !!characteristic;}
   function connectionUi(){
-    $('connectionState').classList.toggle('connected',connected());
-    $('connectionState').querySelector('span').textContent=connected()?'무선 연결됨':'미연결';
-    $('connectBtn').textContent=isConnecting?'연결 중…':connected()?'✓ 연결됨 · 해제':'📶 마이크로비트 연결';
+    const linked=connected(),waiting=!linked&&reconnecting;
+    $('connectionState').classList.toggle('connected',linked);
+    $('connectionState').classList.toggle('reconnecting',waiting);
+    $('connectionState').querySelector('span').textContent=linked?'무선 연결됨':waiting?(reconnectAttempt>1?`다시 연결 중… (${reconnectAttempt}번째)`:'다시 연결 중…'):'미연결';
+    $('connectBtn').textContent=isConnecting?'연결 중…':linked?'✓ 연결됨 · 해제':waiting?'🔄 다시 연결 중 · 새로 고르기':'📶 마이크로비트 연결';
     $('connectBtn').disabled=isConnecting;
   }
   function setHeadline(phase){
@@ -427,8 +431,8 @@
       $('stageStatus').textContent='🎁 상품 재고를 채우면 다시 시작할 수 있어요.';
     }else if(phase==='ready'){
       $('mainTitle').innerHTML='캡슐을 흔들어 <em>행운</em>을 돌려요!';
-      $('hint').textContent=connected()?'캡슐을 두 번 이상 흔들어 시작해 주세요!':'마이크로비트를 연결하고 캡슐을 흔들어 주세요.';
-      $('stageStatus').textContent=connected()?'🟢 준비 완료! 흔들어 주세요!':'연결 후 캡슐을 흔들면 시작!';
+      $('hint').textContent=connected()?'캡슐을 두 번 이상 흔들어 시작해 주세요!':reconnecting?'마이크로비트에 다시 연결하는 중이에요. 잠시만 기다려 주세요.':'마이크로비트를 연결하고 캡슐을 흔들어 주세요.';
+      $('stageStatus').textContent=connected()?'🟢 준비 완료! 흔들어 주세요!':reconnecting?'🔄 마이크로비트 다시 연결 중…':'연결 후 캡슐을 흔들면 시작!';
     }else{
       $('mainTitle').innerHTML='오늘도 <em>행운 폭발!</em>';
       $('hint').textContent='짜잔! 상품이 결정됐어요!';
@@ -1005,14 +1009,30 @@
     }
     refreshLive(now);requestAnimationFrame(frame);
   }
+  // ===== micro:bit Bluetooth link =====
+  // A drop on a Whalebook usually comes from the radio (distance, weak batteries, many micro:bits
+  // close together) or from the Chromebook dimming or sleeping. A drop no longer needs the device
+  // chooser: we keep the chosen micro:bit and connect to it again on our own, waiting a little
+  // longer after each failed try, until it answers or the retry budget runs out.
+  const RECONNECT_DELAYS=[300,800,1500,2500,4000,6000,8000];
+  const RECONNECT_MAX_DELAY=10000;
+  const RECONNECT_BUDGET_MS=180000;  // live drop: keep trying for 3 minutes
+  const RESTORE_BUDGET_MS=20000;     // after a page reload: a few quick tries only
+  const STALL_MS=4000;               // data stopped while "connected": the link is dead, rebuild it
+  const LINK_TIMEOUT_MS=15000;       // ChromeOS can hang on gatt.connect(); give up on that try
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  function withTimeout(promise,ms){
+    let timer=null;
+    const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{const e=new Error('연결 시간 초과');e.name='TimeoutError';reject(e);},ms);});
+    return Promise.race([promise,timeout]).finally(()=>clearTimeout(timer));
+  }
   function cleanupCharacteristic(){
     if(!characteristic)return;
     const previous=characteristic;characteristic=null;
     if(previous.removeEventListener)previous.removeEventListener('characteristicvaluechanged',onBleData);
     try{if(previous.stopNotifications)Promise.resolve(previous.stopNotifications()).catch(()=>{});}catch(_){}
   }
-  async function openAccelerometer(dev){
-    const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  async function openAccelerometer(dev,quiet){
     let last=null;
     for(let attempt=1;attempt<=2;attempt++){
       try{
@@ -1024,21 +1044,138 @@
         // Connected but the service is missing: firmware problem, retrying will not help.
         if(error?.name==='NotFoundError'&&dev.gatt.connected)throw error;
         try{if(dev.gatt.connected)dev.gatt.disconnect();}catch(_){}
-        if(attempt<2){showWarning('마이크로비트 연결 재시도 중… (2/2)');await wait(800);}
+        if(attempt<2){if(!quiet)showWarning('마이크로비트 연결 재시도 중… (2/2)');await wait(800);}
       }
     }
     throw last;
   }
+  // Opens the accelerometer stream on a micro:bit and returns its data characteristic.
+  async function openLink(dev,quiet){
+    const service=await openAccelerometer(dev,quiet);
+    const data=await service.getCharacteristic(DATA);
+    try{
+      const period=await service.getCharacteristic(PERIOD);
+      const value=new Uint8Array([20,0]); // little-endian uint16: 20ms, valid BLE accelerometer period
+      if(period.writeValueWithResponse)await period.writeValueWithResponse(value);
+      else await period.writeValue(value);
+    }catch(_){/* Notification default period still works when period is read-only. */}
+    data.addEventListener('characteristicvaluechanged',onBleData);
+    try{await data.startNotifications();}
+    catch(error){data.removeEventListener('characteristicvaluechanged',onBleData);throw error;}
+    return data;
+  }
+  function dropUnusedLink(dev,data){
+    try{data.removeEventListener('characteristicvaluechanged',onBleData);}catch(_){}
+    try{Promise.resolve(data.stopNotifications&&data.stopNotifications()).catch(()=>{});}catch(_){}
+    try{if(dev!==device&&dev.gatt.connected)dev.gatt.disconnect();}catch(_){}
+  }
+  function finishLink(dev,data){
+    characteristic=data;
+    // The listener is attached only once the link works, so our own retries never trigger it.
+    dev.removeEventListener('gattserverdisconnected',onDisconnected);
+    dev.addEventListener('gattserverdisconnected',onDisconnected);
+    if(dev.id)save('roulette-microbit-id',dev.id);
+    startBleWatchdog();holdWakeLock();
+  }
+  // Keep the screen on while a micro:bit is in use: a dimmed or sleeping Whalebook drops Bluetooth.
+  async function holdWakeLock(){
+    if(!navigator.wakeLock||wakeLock||document.hidden||!device)return;
+    try{
+      const lock=await navigator.wakeLock.request('screen');
+      if(!device){lock.release().catch(()=>{});return;}
+      wakeLock=lock;lock.addEventListener('release',()=>{if(wakeLock===lock)wakeLock=null;});
+    }catch(_){/* not allowed here (e.g. battery saver); the link still works */}
+  }
+  function releaseWakeLock(){const lock=wakeLock;wakeLock=null;if(lock)lock.release().catch(()=>{});}
+  function stopReconnect(){
+    reconnecting=false;reconnectAttempt=0;linkGen++;
+    if(reconnectTimer!==null)clearTimeout(reconnectTimer);reconnectTimer=null;
+  }
+  function scheduleBleReconnect(ms){
+    if(reconnectTimer!==null)clearTimeout(reconnectTimer);
+    reconnectTimer=setTimeout(tryReconnect,ms);
+  }
+  function startReconnect(budgetMs){
+    if(reconnecting||!device)return;
+    reconnecting=true;reconnectAttempt=0;reconnectDeadline=performance.now()+budgetMs;
+    connectionUi();setHeadline(game.state);
+    scheduleBleReconnect(RECONNECT_DELAYS[0]);
+  }
+  async function tryReconnect(){
+    reconnectTimer=null;
+    if(!reconnecting||!device)return;
+    if(performance.now()>reconnectDeadline){
+      stopReconnect();releaseWakeLock();
+      showWarning('마이크로비트에 다시 연결하지 못했어요. 전원(배터리)을 확인하고 "마이크로비트 연결"을 눌러 주세요.');
+      connectionUi();setHeadline(game.state);return;
+    }
+    const gen=++linkGen,dev=device;
+    reconnectAttempt++;connectionUi();
+    try{
+      const data=await withTimeout(openLink(dev,true),LINK_TIMEOUT_MS);
+      if(gen!==linkGen||!reconnecting||dev!==device){dropUnusedLink(dev,data);return;}
+      reconnecting=false;reconnectAttempt=0;
+      finishLink(dev,data);
+      const message='✓ 마이크로비트에 다시 연결됐어요!';
+      showWarning(message);
+      setTimeout(()=>{if($('warning').textContent===message)showWarning('');},2500);
+    }catch(error){
+      if(gen!==linkGen||!reconnecting)return;
+      try{if(dev.gatt.connected)dev.gatt.disconnect();}catch(_){}
+      if(reconnectAttempt===4)showWarning('마이크로비트가 아직 응답하지 않아요. 캡슐을 웨일북 가까이 두고 전원(배터리)을 확인해 주세요. 계속 다시 연결하고 있어요.');
+      scheduleBleReconnect(RECONNECT_DELAYS[reconnectAttempt]??RECONNECT_MAX_DELAY);
+    }finally{if(gen===linkGen){connectionUi();setHeadline(game.state);}}
+  }
+  // Called when the link is gone for any reason (radio drop, stalled data, or the operator's own "해제").
+  function linkLost(){
+    cleanupCharacteristic();stopBleWatchdog();
+    if(userDisconnect||!device){
+      userDisconnect=false;stopReconnect();releaseWakeLock();
+      if(device)device.removeEventListener('gattserverdisconnected',onDisconnected);
+      device=null;deviceHadData=false;save('roulette-microbit-id','');
+      if(game.state==='spinning')nextRound();
+      showWarning('마이크로비트 연결을 해제했어요.');
+      connectionUi();setHeadline(game.state);return;
+    }
+    if(game.state==='spinning'){
+      nextRound();showWarning('흔드는 중 무선 연결이 끊겨 이번 회차는 지급하지 않고 취소했어요. 자동으로 다시 연결하는 중이에요…');
+    }else{
+      showWarning('마이크로비트 연결이 끊겨 자동으로 다시 연결하는 중이에요…');
+    }
+    startReconnect(RECONNECT_BUDGET_MS);
+    connectionUi();setHeadline(game.state);
+  }
+  function onDisconnected(event){
+    if(event?.target && device && event.target!==device)return;
+    // Our own retries open and close the link while no stream is up: not a new drop.
+    if(isConnecting||(reconnecting&&!characteristic))return;
+    linkLost();
+  }
+  // The micro:bit stopped sending data although Chrome still reports a link: rebuild it.
+  function restartStalledLink(){
+    const dev=device;
+    linkLost();
+    try{if(dev?.gatt?.connected)dev.gatt.disconnect();}catch(_){}
+  }
+  function disconnectByUser(){
+    const dev=device;userDisconnect=true;
+    linkLost();
+    try{if(dev?.gatt?.connected)dev.gatt.disconnect();}catch(_){}
+  }
   async function connectBluetooth(){
     if(isConnecting)return;
     audio.unlock();
-    if(device && device.gatt && device.gatt.connected){
+    if(reconnecting){
+      // Operator chose to pick a micro:bit again instead of waiting for the automatic reconnect.
+      stopReconnect();
+    }else if(device && device.gatt && device.gatt.connected && characteristic){
       // Explicit disconnect: do not leave the former device listening in the background.
-      device.gatt.disconnect();
+      disconnectByUser();
       return;
     }
     if(!bluetoothAvailable){showWarning('블루투스 연결은 HTTPS의 Chrome/Edge에서 지원됩니다. 안드로이드 Chrome 또는 블루투스 지원 PC의 Chrome/Edge에서 열어 주세요. iPhone Safari는 지원하지 않습니다.');return;}
     isConnecting=true;showWarning('여러 대를 쓸 때: 마이크로비트 A 버튼을 누르면 나오는 이름과 같은 "BBC micro:bit [이름]"을 고르세요.');connectionUi();
+    const previous=device;
     let picked=null;
     try{
       picked=await navigator.bluetooth.requestDevice({
@@ -1047,30 +1184,29 @@
         acceptAllDevices:true,
         optionalServices:[SERVICE]
       });
-      // Old chooser attempts must not retain event subscriptions.
-      if(device&&device!==picked)device.removeEventListener('gattserverdisconnected',onDisconnected);
-      device=picked;
+      // Old chooser attempts must not retain event subscriptions or a half-open link.
+      cleanupCharacteristic();stopBleWatchdog();
+      if(previous&&previous!==picked){
+        previous.removeEventListener('gattserverdisconnected',onDisconnected);
+        try{if(previous.gatt.connected)previous.gatt.disconnect();}catch(_){}
+      }
+      device=picked;deviceHadData=false;userDisconnect=false;linkGen++;
       device.removeEventListener('gattserverdisconnected',onDisconnected);
       // Whalebook/ChromeOS often fails the first GATT connect with "Unknown error";
       // retry before giving up. The disconnect listener is attached only after success.
-      const service=await openAccelerometer(device);
-      device.addEventListener('gattserverdisconnected',onDisconnected);showWarning('');
-      const data=await service.getCharacteristic(DATA);
-      try{
-        const period=await service.getCharacteristic(PERIOD);
-        const value=new Uint8Array([20,0]); // little-endian uint16: 20ms, valid BLE accelerometer period
-        if(period.writeValueWithResponse)await period.writeValueWithResponse(value);
-        else await period.writeValue(value);
-      }catch(_){/* Notification default period still works when period is read-only. */}
-      data.addEventListener('characteristicvaluechanged',onBleData);
-      try{await data.startNotifications();characteristic=data;}
-      catch(error){data.removeEventListener('characteristicvaluechanged',onBleData);throw error;}
-      startBleWatchdog();nextRound();
+      const data=await withTimeout(openLink(device,false),LINK_TIMEOUT_MS);
+      showWarning('');
+      finishLink(device,data);
+      nextRound();
     }catch(error){
       cleanupCharacteristic();stopBleWatchdog();
       if(picked?.gatt?.connected)picked.gatt.disconnect();
-      if(picked===device)device=null;
-      if(!picked&&error?.name==='NotFoundError')showWarning('');
+      if(picked&&picked===device){device=null;releaseWakeLock();}
+      if(!picked&&error?.name==='NotFoundError'){
+        showWarning('');
+        // Chooser closed without a pick: go back to waiting for the micro:bit we already had.
+        if(device&&!connected())setTimeout(()=>startReconnect(RECONNECT_BUDGET_MS),0);
+      }
       if(error && (picked || error.name!=='NotFoundError')){
         const detail=(error.message||String(error)).slice(0,180);
         showWarning(error.name==='NotFoundError'
@@ -1079,30 +1215,32 @@
       }
     }finally{isConnecting=false;connectionUi();setHeadline(game.state);}
   }
+  // After a page reload, reach the micro:bit this Whalebook used last without the chooser,
+  // where the browser allows it (navigator.bluetooth.getDevices).
+  async function restoreLastMicrobit(){
+    const id=load('roulette-microbit-id','');
+    if(!id||!bluetoothAvailable||typeof navigator.bluetooth.getDevices!=='function')return;
+    try{
+      const known=await navigator.bluetooth.getDevices();
+      const dev=known.find(d=>d.id===id);
+      if(!dev||device||isConnecting)return;
+      device=dev;
+      showWarning('지난번에 쓰던 마이크로비트에 다시 연결하는 중이에요…');
+      startReconnect(RESTORE_BUDGET_MS);
+    }catch(_){}
+  }
   function onBleData(event){
     const view=event.target && event.target.value;
     if(!view||view.byteLength<6)return;
     // Official micro:bit BLE accelerometer payload: x/y/z signed int16 little-endian millig.
     const x=view.getInt16(0,true)/1000,y=view.getInt16(2,true)/1000,z=view.getInt16(4,true)/1000;
     if(![x,y,z].every(Number.isFinite)||Math.max(Math.abs(x),Math.abs(y),Math.abs(z))>32)return;
-    blePackets++;bleLastPacketAt=performance.now();
+    blePackets++;bleLastPacketAt=performance.now();deviceHadData=true;
     if(blePackets===1||blePackets%10===0){
       $('bleDiagnostics').textContent=`가속도 실측 ${blePackets}개 · ${bleRate}회/초 | X ${x.toFixed(2)}g · Y ${y.toFixed(2)}g · Z ${z.toFixed(2)}g`;
     }
-    if(blePackets===1){$('bleLive').textContent='✓ 센서 데이터 수신 확인';showWarning('');}
+    if(blePackets===1){$('bleLive').textContent='✓ 센서 데이터 수신 확인';if(!/다시 연결됐어요/.test($('warning').textContent))showWarning('');}
     if(!isTesting)onSample(x,y,z,bleLastPacketAt);
-  }
-  function onDisconnected(event){
-    if(event?.target && device && event.target!==device)return;
-    cleanupCharacteristic();stopBleWatchdog();
-    if(device)device.removeEventListener('gattserverdisconnected',onDisconnected);
-    device=null;
-    if(game.state==='spinning'){
-      nextRound();showWarning('흔드는 중 무선 연결이 끊겼습니다. 이번 회차는 지급하지 않고 취소했습니다. 다시 연결하세요.');
-    }else if(game.state==='ready'){
-      showWarning('마이크로비트 연결이 끊어졌습니다. 캡슐 배터리를 확인하고 다시 연결하세요.');
-    }
-    connectionUi();setHeadline(game.state);
   }
   async function testShake(){
     if(!roundSlots.length){showWarning('상품이 모두 소진되어 테스트를 진행할 수 없어요.');return;}
@@ -1359,6 +1497,12 @@
     if(document.hidden && game.state==='spinning'){
       nextRound();showWarning('다른 화면으로 전환되어 회차를 취소했습니다.');
     }
+    if(!document.hidden){
+      // The screen lock is dropped whenever the page is hidden; take it again.
+      if(device)holdWakeLock();
+      // Back from sleep or another app: try the micro:bit right away instead of waiting out the pause.
+      if(reconnecting&&reconnectTimer!==null)scheduleBleReconnect(200);
+    }
   });
   window.addEventListener('resize',resizeCanvas,{passive:true});
   // Stage effects follow the actual on-screen wheel center, including orientation / viewport changes.
@@ -1377,6 +1521,7 @@
   if(!bluetoothAvailable)showWarning('이 브라우저에서는 Web Bluetooth를 사용할 수 없습니다. 실제 기기 연결은 HTTPS 사이트의 Chrome/Edge를 이용해 주세요.');
   renderPrizes();renderHistory();connectionUi();setHeadline('ready');
   Shared.connect();Shared.renderStatus();
+  restoreLastMicrobit();
   window.addEventListener('online',()=>Shared.connect());
   requestAnimationFrame(()=>{resizeCanvas();requestAnimationFrame(frame);});
   window.__rouletteDiagnostics=()=>({server:{ready:Shared.ready(),room:Shared.cfg.room,device:Shared.cfg.device,version:serverVersion,drawMode,inFlight:!!drawInFlight},state:game.state,winner:game.resultIndex,pendingReveal,prizes:roundSlots.map(x=>x.name),

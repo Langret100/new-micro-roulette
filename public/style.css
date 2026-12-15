@@ -940,3 +940,9 @@ body::before,.wheel-section::before{background:none!important;opacity:0!importan
   background:radial-gradient(circle at 35% 28%,#fffdf5,#f7e6c0 62%,#dcb877);box-shadow:0 0 0 6px #dcb36f22,0 0 40px #dfb26050}
 @media(max-height:620px){.result-star.has-picture{width:86px}}
 @media(prefers-reduced-motion:reduce){.result-star.has-picture{animation:none}}
+
+/* ===== micro:bit reconnecting ===== */
+.connection-indicator.reconnecting{color:#ffe3a3}
+.connection-indicator.reconnecting i{background:#ffc857;box-shadow:0 0 11px #ffc857;animation:bleReconnectPulse 1s ease-in-out infinite}
+@keyframes bleReconnectPulse{0%,100%{opacity:1}50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.connection-indicator.reconnecting i{animation:none}}
