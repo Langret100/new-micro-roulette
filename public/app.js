@@ -490,6 +490,91 @@
     drawWheel();
   }
   function fitLabel(s,n){const max=n>12?5:n>9?7:n>7?9:12;const letters=Array.from(s);return letters.length>max?letters.slice(0,max-1).join('')+'…':s;}
+  // Split a prize name into one or two balanced lines (prefer a space; long unspaced names split by letters).
+  function labelLines(name){
+    const full=String(name||'').replace(/\s+/gu,' ').trim();
+    const words=full.split(' ');
+    if(words.length>1){
+      let best=null;
+      for(let i=1;i<words.length;i++){
+        const a=words.slice(0,i).join(' '),b=words.slice(i).join(' ');
+        const score=Math.max(Array.from(a).length,Array.from(b).length);
+        if(!best||score<best.score)best={score,lines:[a,b]};
+      }
+      return best.lines;
+    }
+    const letters=Array.from(full);
+    if(letters.length<=6)return [full];
+    const half=Math.ceil(letters.length/2);
+    return [letters.slice(0,half).join(''),letters.slice(half).join('')];
+  }
+  // Wheel slot geometry shared by the picture and the name (all distances from the wheel centre).
+  const LABEL_FAMILY='system-ui,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+  function slotGeometry(step,r){
+    const half=step/2,iconDist=r*.69;
+    const badge=Math.min(r*.165,iconDist*Math.sin(half)*.8);
+    const firstDist=iconDist-badge-Math.max(4,canvasSize*.012);
+    return {half,iconDist,badge,firstDist,widthAt:d=>Math.max(8,2*d*Math.tan(half)*.86)};
+  }
+  function labelWidth(lines,size){ctx.font=`900 ${size}px ${LABEL_FAMILY}`;return Math.max(...lines.map(t=>ctx.measureText(t).width));}
+  function labelFits(lines,size,g){
+    const w=labelWidth(lines,size);
+    const inner=g.firstDist-size*.5-(lines.length-1)*size*1.12;
+    return w>0&&w<=g.widthAt(inner)+.5;
+  }
+  // Largest size (up to base) at which these lines fit the slot.
+  function largestFit(lines,base,g){
+    let size=base;
+    for(let k=0;k<4;k++){
+      const w=labelWidth(lines,size);if(!(w>0))return base;
+      const inner=g.firstDist-size*.5-(lines.length-1)*size*1.12;
+      size=Math.min(base,size*g.widthAt(inner)/w);
+    }
+    return size;
+  }
+  function labelOptions(name,length){
+    const full=String(name||'').replace(/\s+/gu,' ').trim();
+    const options=[[full]];
+    if(length<=12){const two=labelLines(full);if(two.length===2)options.push(two);}
+    return options;
+  }
+  // One font size for every slot so the wheel reads evenly; very long names wrap or shorten instead.
+  function wheelLabelSize(items,step,r,length){
+    const base=Math.max(10,Math.round(canvasSize*(length>=14?.022:length>=10?.025:.029)));
+    const minFont=Math.max(9,Math.round(canvasSize*.017));
+    const g=slotGeometry(step,r);
+    let size=base;
+    items.forEach(item=>{
+      const best=Math.max(...labelOptions(item.name,length).map(lines=>largestFit(lines,base,g)));
+      size=Math.min(size,Math.max(minFont,best));
+    });
+    return Math.max(minFont,Math.floor(size));
+  }
+  // One wheel slot: the prize picture on a cream badge toward the rim, the name smaller beneath it.
+  // "Up" in the slot points at the rim, so the slot under the pointer reads upright.
+  function drawSlotFace(item,middle,step,center,r,length,size){
+    const g=slotGeometry(step,r),{iconDist,badge,firstDist}=g;
+    ctx.save();
+    ctx.translate(center,center);ctx.rotate(middle+Math.PI/2);
+    ctx.save();
+    ctx.shadowColor='rgba(35,13,73,.35)';ctx.shadowBlur=badge*.35;ctx.shadowOffsetY=badge*.08;
+    ctx.beginPath();ctx.arc(0,-iconDist,badge,0,TAU);ctx.fillStyle='#fffaf0';ctx.fill();
+    ctx.restore();
+    ctx.beginPath();ctx.arc(0,-iconDist,badge,0,TAU);ctx.lineWidth=Math.max(1.5,badge*.07);ctx.strokeStyle='#ffffffd9';ctx.stroke();
+    const img=window.PrizeIcons?window.PrizeIcons.image(item.name,()=>drawWheel()):null;
+    if(img){const s=badge*1.5;ctx.drawImage(img,-s/2,-iconDist-s/2,s,s);}
+    const options=labelOptions(item.name,length);
+    const lines=options.find(l=>labelFits(l,size,g))||[fitLabel(options[0][0],length)];
+    ctx.font=`900 ${size}px ${LABEL_FAMILY}`;
+    ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.lineWidth=Math.max(2,size*.22);
+    lines.forEach((line,j)=>{
+      const d=firstDist-size*.5-j*size*1.12;
+      const maxWidth=g.widthAt(d);
+      ctx.strokeStyle='#230d4980';ctx.strokeText(line,0,-d,maxWidth);
+      ctx.fillStyle='#fffdf4';ctx.fillText(line,0,-d,maxWidth);
+    });
+    ctx.restore();
+  }
   function drawWheel(){
     if(!canvasSize)return;
     const center=canvasSize/2,r=canvasSize*.446,rim=canvasSize*.484;
@@ -503,6 +588,7 @@
       const visualCount=length===1?8:length;
       const step=TAU/visualCount;
       const visualSlots=length===1?Array(8).fill(roundSlots[0]):roundSlots;
+      const labelSize=length>1?wheelLabelSize(visualSlots,step,r,length):0;
       visualSlots.forEach((item,i)=>{
         const start=-Math.PI/2-step/2+i*step;
         ctx.beginPath();ctx.moveTo(center,center);ctx.arc(center,center,r,start,start+step);ctx.closePath();
@@ -515,17 +601,7 @@
           ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText('✦',center+Math.cos(middle)*r*.7,center+Math.sin(middle)*r*.7);
           return;
         }
-        const middle=start+step/2,tx=center+Math.cos(middle)*r*.67,ty=center+Math.sin(middle)*r*.67;
-        ctx.save();ctx.translate(tx,ty);
-        let tilt=wrap(middle+Math.PI/2);if(tilt>Math.PI/2&&tilt<Math.PI*1.5)tilt+=Math.PI;
-        ctx.rotate(tilt);
-        const font=length>=14?.024:length>=10?.028:.032;
-        ctx.font=`900 ${Math.max(10,Math.round(canvasSize*font))}px system-ui,sans-serif`;
-        ctx.textAlign='center';ctx.textBaseline='middle';ctx.lineJoin='round';ctx.lineWidth=Math.max(2,canvasSize*.007);
-        ctx.strokeStyle='#230d496a';
-        const text=fitLabel(item.name,length), maxWidth=Math.min(r*.79,r*.69*step*.88);
-        ctx.strokeText(text,0,0,maxWidth);ctx.fillStyle='#fffdf4';ctx.fillText(text,0,0,maxWidth);
-        ctx.restore();
+        drawSlotFace(item,start+step/2,step,center,r,length,labelSize);
       });
     }else{
       ctx.beginPath();ctx.arc(center,center,r,0,TAU);ctx.fillStyle='#62547e';ctx.fill();
@@ -747,7 +823,11 @@
     $('resultTitle').textContent=legendary?'1등급 당첨!':bonus?'한 번 더! 보너스 찬스!':'짜잔! 당첨입니다!';
     $('resultSubtitle').textContent=legendary?'오직 특별한 순간에 만나는 보상':bonus?'행운의 룰렛이 한 판 더 선물했어요! 🎉':subtitles[history.length%subtitles.length];
     $('resultCard').querySelector('.result-kicker').textContent=legendary?'TOP PRIZE · 1등급':'LUCKY WINNER!';
-    $('resultCard').querySelector('.result-star').textContent=legendary?'✦':'🎉';
+    const star=$('resultCard').querySelector('.result-star');
+    if(window.PrizeIcons){
+      const pic=document.createElement('img');pic.className='result-prize-img';pic.alt='';pic.src=window.PrizeIcons.urlFor(prize.name);
+      star.classList.add('has-picture');star.replaceChildren(pic);
+    }else{star.classList.remove('has-picture');star.textContent=legendary?'✦':'🎉';}
     prizeNameToDisplay=prize.name; // Keep the full accessible original name for responsive refitting.
     $('resultDetails').textContent=`${GRADE_NAMES[prize.grade||5]} · 최고 속도 ${game.peakPower}%`+(demoRound?' · 🧪 연습 회차(재고 차감 없음)':bonus?' · 🎡 같은 참가자 보너스 찬스':game.manual?' · 손으로 돌리기':` · ${game.roundShakes}번 흔들기`);
     $('soldOutNote').hidden=!soldOut;

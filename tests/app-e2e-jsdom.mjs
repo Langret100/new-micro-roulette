@@ -10,7 +10,7 @@ const KEY = process.argv[3] || 'dev-key-1234';
 const ROOM = 'e2e-' + Date.now().toString(36);
 const pub = new URL('../public/', import.meta.url);
 const html = readFileSync(new URL('index.html', pub), 'utf8').replace(/<script src="[^"]+"><\/script>/g, '');
-const scripts = ['roulette-core.js', 'inventory-core.js', 'app.js'].map(f => readFileSync(new URL(f, pub), 'utf8'));
+const scripts = ['roulette-core.js', 'inventory-core.js', 'prize-icons.js', 'app.js'].map(f => readFileSync(new URL(f, pub), 'utf8'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function until(fn, ms, what) {
   const end = Date.now() + ms;

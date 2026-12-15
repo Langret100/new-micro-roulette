@@ -928,3 +928,15 @@ body::before,.wheel-section::before{background:none!important;opacity:0!importan
 .history-item.mine b::after{content:' · 이 룰렛';font-weight:600;font-size:11px;color:#9fe9c9}
 .mode-line{display:flex;align-items:center;gap:10px;margin:6px 0 4px;font-size:14px;color:#ffeaba}
 .mode-line select{background:#180d37;color:#ffeaba;border:1px solid #7964a4;border-radius:8px;padding:7px 8px;font:inherit}
+
+/* ===== Prize pictures on the win card ===== */
+.result-star.has-picture{display:grid;place-items:center;width:clamp(104px,15vh,138px);aspect-ratio:1;margin:0 auto 4px;border-radius:50%;
+  background:radial-gradient(circle at 35% 28%,#ffffff,#fff6dc 62%,#ffe3a3);border:3px solid #ffe7a6;
+  box-shadow:0 0 0 7px #ffd77a26,0 0 38px #ffd06a73,inset 0 -6px 14px #e6b55a40;font-size:0;line-height:1;
+  animation:prize-bob 2.2s ease-in-out infinite alternate}
+.result-prize-img{display:block;width:76%;height:76%;object-fit:contain;filter:drop-shadow(0 4px 5px #2a114a40)}
+@keyframes prize-bob{from{transform:translateY(0) scale(1)}to{transform:translateY(-5px) scale(1.04)}}
+#resultOverlay.is-legendary .result-star.has-picture{font-size:0;animation:none;border-color:#ecc16d;
+  background:radial-gradient(circle at 35% 28%,#fffdf5,#f7e6c0 62%,#dcb877);box-shadow:0 0 0 6px #dcb36f22,0 0 40px #dfb26050}
+@media(max-height:620px){.result-star.has-picture{width:86px}}
+@media(prefers-reduced-motion:reduce){.result-star.has-picture{animation:none}}
