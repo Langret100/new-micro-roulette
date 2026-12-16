@@ -321,6 +321,9 @@ export function resetStock(state, standardRows) {
   }
   state.inventory.forEach(row => { row.issued = 0; });
   state.history = [];
+  // A reset returns to the event defaults: '120번마다 개수' on, blocks of 120.
+  state.quotaMode = true;
+  state.blockSize = Stock.BLOCK_SIZE;
   clearBlock(state, true);
   touch(state);
   return { ok: true };
@@ -367,6 +370,10 @@ export function syncStandard(state, standardRows) {
   state.inventory = normalized;
   state.standardStamp = stamp;
   state.source = '기본 명단(보상명단.txt)';
+  // A new standard list also brings back the default: '120번마다 개수' on, blocks of 120.
+  state.quotaMode = true;
+  state.blockSize = Stock.BLOCK_SIZE;
+  clearBlock(state, false);
   touch(state);
   return true;
 }

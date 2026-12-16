@@ -17,11 +17,11 @@ function room(rows = Stock.parseRewardText(txt), mode = 'stock') {
 }
 const ids = s => s.inventory.map(r => r.id);
 
-// Default list = the five event prizes, 680 draws in total.
+// Default list = the five event prizes, 620 draws in total.
 {
   const s = room();
   assert.deepEqual(s.inventory.map(r => [r.grade, r.name, r.limit]), [
-    [1, '크리스마스 키캡', 120], [2, '크리스마스 말랑이', 120], [3, '카카오프렌즈 연습장', 110],
+    [1, '크리스마스 키캡', 77], [2, '크리스마스 말랑이', 103], [3, '카카오프렌즈 연습장', 110],
     [4, '랜덤과자', 140], [5, '핫팩 2개', 190]]);
   assert.equal(L.initialize(s, { rows: [] }).ok, false, 'a room is seeded only once');
 }
@@ -34,8 +34,8 @@ for (const mode of ['stock', 'grade', 'quota']) {
     const r = L.draw(s, { requestId: rid(), peak: (i * 37) % 101, slotIds: ids(s), device: '룰렛-' + (i % 8) }, Math.random);
     if (r.ok) ok++; else { assert.equal(r.error, 'empty'); empty++; }
   }
-  assert.equal(ok, 680, mode + ': exactly the total stock is given out');
-  assert.equal(empty, 1200 - 680);
+  assert.equal(ok, 620, mode + ': exactly the total stock is given out');
+  assert.equal(empty, 1200 - 620);
   for (const row of s.inventory) assert.equal(row.issued, row.limit, mode + ': every prize ends at its limit, never above');
 }
 
@@ -191,7 +191,7 @@ console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩)
   assert.equal(L.resetStock(s, standard).ok, true);
   assert.ok(s.inventory.every(r => r.issued === 0) && s.history.length === 0 && s.version > version);
   assert.deepEqual(s.inventory.map(r => [r.grade, r.name, r.limit]), [
-    [1, '크리스마스 키캡', 120], [2, '크리스마스 말랑이', 120], [3, '카카오프렌즈 연습장', 110],
+    [1, '크리스마스 키캡', 77], [2, '크리스마스 말랑이', 103], [3, '카카오프렌즈 연습장', 110],
     [4, '랜덤과자', 140], [5, '핫팩 2개', 190]]);
   assert.equal(s.inventory[1].id, malangId, 'a prize with the same name keeps its id');
   assert.equal(new Set(ids(s)).size, 5);
@@ -218,7 +218,7 @@ console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩)
   const issuedBefore = s.inventory.map(r => r.issued), historyBefore = s.history.length, version = s.version;
   assert.equal(L.syncStandard(s, standard), true);
   assert.deepEqual(s.inventory.map(r => [r.grade, r.name, r.limit]), [
-    [1, '크리스마스 키캡', 120], [2, '크리스마스 말랑이', 120], [3, '카카오프렌즈 연습장', 110],
+    [1, '크리스마스 키캡', 77], [2, '크리스마스 말랑이', 103], [3, '카카오프렌즈 연습장', 110],
     [4, '랜덤과자', 140], [5, '핫팩 2개', 190]]);
   assert.deepEqual(ids(s), oldIds, 'same prizes keep their ids (renamed keycap matched by grade)');
   assert.deepEqual(s.inventory.map(r => r.issued), issuedBefore, 'given-out counts are kept');
@@ -228,7 +228,7 @@ console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩)
   // Operator edits after that stay until the file changes again.
   L.saveInventory(s, { rows: s.inventory.map(r => ({ ...r, limit: r.limit + 1, baseIssued: r.issued })) });
   assert.equal(L.syncStandard(s, Stock.parseRewardText(txt)), false);
-  assert.equal(s.inventory[0].limit, 121);
+  assert.equal(s.inventory[0].limit, 78);
   // A lower total than already given out just makes that prize sold out.
   const t = room([{ name: '핫팩 2개', grade: 5, limit: 300, issued: 0 }]);
   t.inventory[0].issued = 250;
@@ -236,7 +236,7 @@ console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩)
   const hot = t.inventory.find(r => r.name === '핫팩 2개');
   assert.equal(hot.issued, 250);
   assert.ok(!Stock.available(t.inventory).includes(hot));
-  assert.equal(Stock.counts(t.inventory).finiteLeft, 120 + 120 + 110 + 140);
+  assert.equal(Stock.counts(t.inventory).finiteLeft, 77 + 103 + 110 + 140);
   // An empty room is never touched; a room seeded with the standard list is already marked.
   const e = L.freshState();
   assert.equal(L.syncStandard(e, standard), false);

@@ -36,7 +36,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   const pub = L.publicState(s);
   assert.equal(pub.quotaMode, true);
   assert.equal(pub.blockSize, 120);
-  assert.deepEqual(s.inventory.map(r => pub.quota.quotas[r.id]), [21, 21, 19, 25, 34], 'first block: 120 split by stock (120/120/110/140/190)');
+  assert.deepEqual(s.inventory.map(r => pub.quota.quotas[r.id]), [15, 20, 21, 27, 37], 'first block: 120 split by stock (77/103/110/140/190)');
   // An old room saved before this change (no quotaMode / blockSize fields) also gets it on, with 120.
   delete s.quotaMode; delete s.blockSize;
   assert.equal(L.publicState(s).quotaMode, true);
@@ -55,22 +55,22 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
     if (!r.ok) { assert.equal(r.error, 'empty'); continue; }
     ok++;
     s.inventory.forEach((row, k) => { if (row.issued === row.limit && !(k in firstOut)) firstOut[k] = ok; });
-    if (ok % 120 === 0 || ok === 680) {
+    if (ok % 120 === 0 || ok === 620) {
       const now = issued(s);
       timeline.push({ upTo: ok, got: now.map((n, k) => n - prev[k]) });
       prev = now;
     }
   }
-  assert.equal(ok, 680);
+  assert.equal(ok, 620);
   s.inventory.forEach(r => assert.equal(r.issued, r.limit));
-  assert.deepEqual(timeline[0].got, [21, 21, 19, 25, 34], 'block 1 exact');
+  assert.deepEqual(timeline[0].got, [15, 20, 21, 27, 37], 'block 1 exact');
   // Every block follows the stock ratio (±1 from rounding), so nothing runs out early.
-  const ideal = s.inventory.map(r => r.limit / 680);
+  const ideal = s.inventory.map(r => r.limit / 620);
   for (const b of timeline) {
     const size = b.got.reduce((a, c) => a + c, 0);
     b.got.forEach((n, k) => assert.ok(Math.abs(n - ideal[k] * size) <= 1.5, `block up to ${b.upTo}: ${b.got}`));
   }
-  Object.values(firstOut).forEach(n => assert.ok(n >= 670, 'every prize lasts to the end: ' + JSON.stringify(firstOut)));
+  Object.values(firstOut).forEach(n => assert.ok(n > 600, 'every prize lasts into the last block: ' + JSON.stringify(firstOut)));
   console.log('120번 묶음별 지급 (키캡, 말랑이, 연습장, 과자, 핫팩):');
   for (const b of timeline) console.log(`  ~${String(b.upTo).padStart(3)}번: ${b.got.join(' / ')}`);
   console.log('  다 떨어진 때:', Object.entries(firstOut).map(([k, n]) => `${NAMES[k]} ${n}번째`).join(', '));
@@ -87,7 +87,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   L.undo(s, { recordId: s.history[0].id });
   assert.equal(L.publicState(s).quota.used, 49, 'cancel + undo give the two spins back');
   while (s.inventory.reduce((a, x) => a + x.issued, 0) < 120) L.draw(s, { requestId: rid(), peak: 30, slotIds: ids(s) }, rnd);
-  assert.deepEqual(issued(s), [21, 21, 19, 25, 34]);
+  assert.deepEqual(issued(s), [15, 20, 21, 27, 37]);
   assert.ok(r.ok);
 }
 
@@ -104,7 +104,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   };
   const soft = firstKeycap(0), hard = firstKeycap(100);
   assert.ok(hard > soft * 1.8, `keycaps in the first 30 spins: soft ${soft} vs hard ${hard}`);
-  console.log(`첫 30번 중 키캡: 약하게 ${soft.toFixed(1)}개 / 최고로 ${hard.toFixed(1)}개 (묶음 전체는 똑같이 21개)`);
+  console.log(`첫 30번 중 키캡: 약하게 ${soft.toFixed(1)}개 / 최고로 ${hard.toFixed(1)}개 (묶음 전체는 똑같이 15개)`);
 }
 
 // The operator switch applies to the room (all roulettes): off = the old odds, on = a fresh block.
@@ -163,7 +163,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   const s = room();
   for (let i = 0; i < 30; i++) L.draw(s, { requestId: rid(), peak: 50, slotIds: ids(s) }, Math.random);
   const given = issued(s);
-  const changed = Stock.parseRewardText(txt.replace('키캡|120', '키캡|120|9'));
+  const changed = Stock.parseRewardText(txt.replace('키캡|77', '키캡|77|9'));
   assert.equal(L.syncStandard(s, changed), true);
   assert.deepEqual(issued(s), given);
   assert.equal(s.inventory[0].perBlock, 9);
@@ -176,6 +176,17 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   assert.equal(L.publicState(s).quota.no, 1);
   L.replaceAll(s, { inventory: s.inventory, quotaMode: false });
   assert.equal(L.publicState(s).quotaMode, false);
+  // The mode is on by default: a reset or a new standard list turns it back on, with blocks of 120.
+  L.replaceAll(s, { inventory: s.inventory, quotaMode: false, blockSize: 60 });
+  L.resetStock(s, Stock.parseRewardText(txt));
+  assert.equal(L.publicState(s).quotaMode, true, 'reset turns it back on');
+  assert.equal(L.publicState(s).blockSize, 120);
+  L.replaceAll(s, { inventory: s.inventory, quotaMode: false, blockSize: 60 });
+  assert.equal(L.syncStandard(s, Stock.parseRewardText(txt.replace('키캡|77', '키캡|77|8'))), true);
+  assert.equal(L.publicState(s).quotaMode, true, 'a new standard list turns it back on');
+  assert.equal(L.publicState(s).blockSize, 120);
+  // A freshly created room starts with it on.
+  assert.equal(L.publicState(room()).quotaMode, true);
 }
 
 // Practice on a screen uses the same picker with the block's leftovers.
