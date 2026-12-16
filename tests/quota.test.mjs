@@ -189,6 +189,26 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   assert.equal(L.publicState(room()).quotaMode, true);
 }
 
+// A win from an earlier block that is voided later goes back to stock for later blocks;
+// the running block still gives exactly its own counts.
+{
+  const s = room();
+  const won = [];
+  for (let i = 0; i < 130; i++) {
+    const body = { requestId: rid(), peak: 50, slotIds: ids(s) };
+    const r = L.draw(s, body, seeded(i + 7));
+    won.push({ body, r });
+  }
+  assert.equal(won[5].r.record.block, 1);
+  L.cancel(s, { requestId: won[5].body.requestId });
+  const firstUndo = s.history.find(h => h.block === 1);
+  L.undo(s, { recordId: firstUndo.id });
+  while (s.quotaBlockNo === 2) L.draw(s, { requestId: rid(), peak: 50, slotIds: ids(s) }, Math.random);
+  const got = s.inventory.map(r => s.history.filter(h => h.block === 2 && h.prizeId === r.id).length);
+  assert.deepEqual(got, [15, 20, 21, 27, 37], 'block 2 exact although two block-1 wins were taken back');
+  assert.equal(s.history.filter(h => h.block === 1).length, 118);
+}
+
 // Practice on a screen uses the same picker with the block's leftovers.
 {
   const items = Stock.parseRewardText(txt);

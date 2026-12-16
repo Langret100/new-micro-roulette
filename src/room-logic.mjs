@@ -195,7 +195,13 @@ export function draw(state, body, random) {
 
 function giveBack(state, record) {
   const row = state.inventory.find(r => r.id === record.prizeId);
-  if (row && row.issued > 0) row.issued -= 1;
+  if (row && row.issued > 0) {
+    row.issued -= 1;
+    // A prize from an earlier block goes back to stock for the blocks to come; the running
+    // block keeps its own count (otherwise it would get one extra spin and one extra of that prize).
+    const block = state.quotaBlock;
+    if (block && record.block !== block.no && row.id in block.base && block.base[row.id] > 0) block.base[row.id] -= 1;
+  }
   state.history = state.history.filter(r => r.id !== record.id);
 }
 
