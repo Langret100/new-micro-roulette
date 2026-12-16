@@ -84,21 +84,22 @@
   // 'grade' mode: fixed probability per grade, chosen by shake power tier.
   // Columns are grades 1..5 (best first). The top red zone (tier 4) excludes
   // the lowest grade only when another in-stock grade exists.
-  // Grades 1–2 (키캡, 말랑이) were lowered to 2/3 of their first weights; the rest went to grades 3–5.
+  // Set so that at the top shake power grade 1 (키캡) is 5% and grade 2 (말랑이) 10%;
+  // lower powers scale down from there, and grades 3–5 share the rest.
   const GRADE_WEIGHTS = [
-    [0.67,2.67,10.18,25.44,61.05], [2,5.33,17.7,31.24,43.73], [4,9.33,27.08,32.5,27.08],
-    [8,14.67,35.15,28.12,14.06], [13.33,20,40,26.67,0]
+    [0.25,1.33,10.36,25.9,62.16], [0.75,2.67,18.45,32.56,45.58], [1.5,4.67,29.32,35.19,29.32],
+    [3,7.33,40.76,32.61,16.3], [5,10,51,34,0]
   ];
   // 'stock' mode: every item is weighted by how many are LEFT times a grade
   // factor. Better grades always get a smaller factor, so at every shake power
   // grade 1 is the rarest and it never runs out before the lower grades.
   // A stronger shake raises the better grades' factors.
-  // Grades 1–2 were lowered so that, with the event list (140/130/110/140/190),
-  // their first-draw chance is 2/3 of what it was at every shake power.
-  // Previous table: [.15,.30,.50,.75,1], [.22,.38,.58,.80,1], [.30,.45,.65,.80,.85], [.40,.55,.75,.78,.72], [.50,.65,.85,.75,.60]
+  // Set so that with the event list (140/130/110/140/190) the first-draw chance at the
+  // top shake power is 5% for grade 1 (키캡) and 10% for grade 2 (말랑이); lower powers
+  // scale down from there (about 1.6% / 5% at the weakest). Grades 3–5 share the rest.
   const STOCK_BOOST = [
-    [0.095,0.189,0.50,0.75,1.00], [0.137,0.236,0.58,0.80,1.00], [0.182,0.273,0.65,0.80,0.85],
-    [0.236,0.325,0.75,0.78,0.72], [0.286,0.372,0.85,0.75,0.60]
+    [0.044,0.144,0.50,0.75,1.00], [0.063,0.179,0.58,0.80,1.00], [0.084,0.208,0.65,0.80,0.85],
+    [0.108,0.247,0.75,0.78,0.72], [0.131,0.283,0.85,0.75,0.60]
   ];
   const DRAW_MODES = ['stock','grade'];
   const gradeOf = item => clamp(Math.round(Number(item && item.grade)||GRADES),1,GRADES);
