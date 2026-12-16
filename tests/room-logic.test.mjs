@@ -146,6 +146,26 @@ assert.ok(st.every((x, i) => i === 0 || st[0] > x), 'stock mode: keycaps (grade 
     for (let g = 1; g < 5; g++) assert.ok(byGrade[g - 1] < byGrade[g], `power ${peak}: grade ${g} rarer than grade ${g + 1}`);
   }
 }
+// 키캡·말랑이 lowered to about 2/3 of the earlier first-draw chance at every shake power (both modes).
+{
+  const C = (await import('../public/roulette-core.js')).default;
+  const OLD_STOCK = [[0.15,0.30,0.50,0.75,1.00],[0.22,0.38,0.58,0.80,1.00],[0.30,0.45,0.65,0.80,0.85],[0.40,0.55,0.75,0.78,0.72],[0.50,0.65,0.85,0.75,0.60]];
+  const OLD_GRADE = [[1,4,10,25,60],[3,8,17,30,42],[6,14,25,30,25],[12,22,30,24,12],[20,30,30,20,0]];
+  const limits = Stock.parseRewardText(txt).map(r => r.limit);
+  const share = w => { const t = w.reduce((a, b) => a + b, 0); return w.map(x => x / t); };
+  for (let tier = 0; tier < 5; tier++) {
+    const before = share(limits.map((l, i) => l * OLD_STOCK[tier][i])), after = share(limits.map((l, i) => l * C.STOCK_BOOST[tier][i]));
+    const gb = share(OLD_GRADE[tier]), ga = share(C.GRADE_WEIGHTS[tier]);
+    for (const g of [0, 1]) {
+      assert.ok(Math.abs(after[g] / before[g] - 2 / 3) < 0.03, `stock tier ${tier} grade ${g + 1}: ${(after[g] / before[g]).toFixed(3)}`);
+      assert.ok(Math.abs(ga[g] / gb[g] - 2 / 3) < 0.01, `grade tier ${tier} grade ${g + 1}`);
+    }
+    for (const g of [2, 3, 4]) {
+      assert.ok(after[g] > before[g], `stock tier ${tier} grade ${g + 1} goes up`);
+      assert.ok(ga[g] >= gb[g], `grade tier ${tier} grade ${g + 1} does not go down`);
+    }
+  }
+}
 assert.ok(gr[0] > 0.8, 'grade mode: most keycaps still left at mid-event');
 console.log('mid-event share left (키캡, 말랑이, 연습장, 과자, 핫팩): stock', st.map(x => x.toFixed(2)).join(' '), '| grade', gr.map(x => x.toFixed(2)).join(' '));
 // Shaking harder still helps in stock mode.

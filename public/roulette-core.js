@@ -84,17 +84,21 @@
   // 'grade' mode: fixed probability per grade, chosen by shake power tier.
   // Columns are grades 1..5 (best first). The top red zone (tier 4) excludes
   // the lowest grade only when another in-stock grade exists.
+  // Grades 1–2 (키캡, 말랑이) were lowered to 2/3 of their first weights; the rest went to grades 3–5.
   const GRADE_WEIGHTS = [
-    [1,4,10,25,60], [3,8,17,30,42], [6,14,25,30,25],
-    [12,22,30,24,12], [20,30,30,20,0]
+    [0.67,2.67,10.18,25.44,61.05], [2,5.33,17.7,31.24,43.73], [4,9.33,27.08,32.5,27.08],
+    [8,14.67,35.15,28.12,14.06], [13.33,20,40,26.67,0]
   ];
   // 'stock' mode: every item is weighted by how many are LEFT times a grade
   // factor. Better grades always get a smaller factor, so at every shake power
   // grade 1 is the rarest and it never runs out before the lower grades.
   // A stronger shake raises the better grades' factors.
+  // Grades 1–2 were lowered so that, with the event list (140/130/110/140/190),
+  // their first-draw chance is 2/3 of what it was at every shake power.
+  // Previous table: [.15,.30,.50,.75,1], [.22,.38,.58,.80,1], [.30,.45,.65,.80,.85], [.40,.55,.75,.78,.72], [.50,.65,.85,.75,.60]
   const STOCK_BOOST = [
-    [0.15,0.30,0.50,0.75,1.00], [0.22,0.38,0.58,0.80,1.00], [0.30,0.45,0.65,0.80,0.85],
-    [0.40,0.55,0.75,0.78,0.72], [0.50,0.65,0.85,0.75,0.60]
+    [0.095,0.189,0.50,0.75,1.00], [0.137,0.236,0.58,0.80,1.00], [0.182,0.273,0.65,0.80,0.85],
+    [0.236,0.325,0.75,0.78,0.72], [0.286,0.372,0.85,0.75,0.60]
   ];
   const DRAW_MODES = ['stock','grade'];
   const gradeOf = item => clamp(Math.round(Number(item && item.grade)||GRADES),1,GRADES);
