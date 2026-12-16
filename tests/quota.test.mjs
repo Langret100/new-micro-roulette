@@ -19,11 +19,13 @@ const ids = s => s.inventory.map(r => r.id);
 const issued = s => s.inventory.map(r => r.issued);
 const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
 
-// The standard list carries the set counts: 키캡 20, 말랑이 20 per block; the others are automatic.
+// The standard list sets no fixed counts: every block is split by remaining stock.
+// A set count (묶음당 개수) survives the TXT round trip.
 {
   const rows = Stock.parseRewardText(txt);
-  assert.deepEqual(rows.map(r => r.perBlock), [20, 20, null, null, null]);
-  assert.equal(Stock.parseRewardText(Stock.toRewardText(rows)).map(r => r.perBlock).join(), '20,20,,,');
+  assert.deepEqual(rows.map(r => r.perBlock), [null, null, null, null, null]);
+  rows[0].perBlock = 20; rows[1].perBlock = 0;
+  assert.equal(Stock.parseRewardText(Stock.toRewardText(rows)).map(r => r.perBlock).join(), '20,0,,,');
   assert.throws(() => Stock.parseRewardText('1|a|10|x'), /묶음당/);
   assert.throws(() => Stock.normalizeInventory([{ name: 'a', perBlock: 1001 }]), /묶음당/);
 }
@@ -34,7 +36,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   const pub = L.publicState(s);
   assert.equal(pub.quotaMode, true);
   assert.equal(pub.blockSize, 120);
-  assert.deepEqual(s.inventory.map(r => pub.quota.quotas[r.id]), [20, 20, 20, 25, 35], 'first block: 20/20 then 80 split by stock');
+  assert.deepEqual(s.inventory.map(r => pub.quota.quotas[r.id]), [21, 21, 19, 25, 34], 'first block: 120 split by stock (120/120/110/140/190)');
   // An old room saved before this change (no quotaMode / blockSize fields) also gets it on, with 120.
   delete s.quotaMode; delete s.blockSize;
   assert.equal(L.publicState(s).quotaMode, true);
@@ -53,21 +55,22 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
     if (!r.ok) { assert.equal(r.error, 'empty'); continue; }
     ok++;
     s.inventory.forEach((row, k) => { if (row.issued === row.limit && !(k in firstOut)) firstOut[k] = ok; });
-    if (ok % 120 === 0 || ok === 710) {
+    if (ok % 120 === 0 || ok === 680) {
       const now = issued(s);
       timeline.push({ upTo: ok, got: now.map((n, k) => n - prev[k]) });
       prev = now;
     }
   }
-  assert.equal(ok, 710);
+  assert.equal(ok, 680);
   s.inventory.forEach(r => assert.equal(r.issued, r.limit));
-  assert.deepEqual(timeline[0].got, [20, 20, 20, 25, 35], 'block 1 exact');
-  // Later blocks: 20 / 20 exactly; the other 80 follow what is left of each (±1 from rounding).
-  for (const b of timeline.slice(1, 5)) {
-    assert.deepEqual(b.got.slice(0, 2), [20, 20], 'blocks 2–5: 20 / 20 ' + b.got);
-    assert.equal(b.got[2] + b.got[3] + b.got[4], 80);
-    assert.ok(Math.abs(b.got[2] - 20) <= 1 && Math.abs(b.got[3] - 25) <= 1 && Math.abs(b.got[4] - 35) <= 1, b.got);
+  assert.deepEqual(timeline[0].got, [21, 21, 19, 25, 34], 'block 1 exact');
+  // Every block follows the stock ratio (±1 from rounding), so nothing runs out early.
+  const ideal = s.inventory.map(r => r.limit / 680);
+  for (const b of timeline) {
+    const size = b.got.reduce((a, c) => a + c, 0);
+    b.got.forEach((n, k) => assert.ok(Math.abs(n - ideal[k] * size) <= 1.5, `block up to ${b.upTo}: ${b.got}`));
   }
+  Object.values(firstOut).forEach(n => assert.ok(n >= 670, 'every prize lasts to the end: ' + JSON.stringify(firstOut)));
   console.log('120번 묶음별 지급 (키캡, 말랑이, 연습장, 과자, 핫팩):');
   for (const b of timeline) console.log(`  ~${String(b.upTo).padStart(3)}번: ${b.got.join(' / ')}`);
   console.log('  다 떨어진 때:', Object.entries(firstOut).map(([k, n]) => `${NAMES[k]} ${n}번째`).join(', '));
@@ -84,7 +87,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   L.undo(s, { recordId: s.history[0].id });
   assert.equal(L.publicState(s).quota.used, 49, 'cancel + undo give the two spins back');
   while (s.inventory.reduce((a, x) => a + x.issued, 0) < 120) L.draw(s, { requestId: rid(), peak: 30, slotIds: ids(s) }, rnd);
-  assert.deepEqual(issued(s), [20, 20, 20, 25, 35]);
+  assert.deepEqual(issued(s), [21, 21, 19, 25, 34]);
   assert.ok(r.ok);
 }
 
@@ -101,7 +104,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   };
   const soft = firstKeycap(0), hard = firstKeycap(100);
   assert.ok(hard > soft * 1.8, `keycaps in the first 30 spins: soft ${soft} vs hard ${hard}`);
-  console.log(`첫 30번 중 키캡: 약하게 ${soft.toFixed(1)}개 / 최고로 ${hard.toFixed(1)}개 (묶음 전체는 똑같이 20개)`);
+  console.log(`첫 30번 중 키캡: 약하게 ${soft.toFixed(1)}개 / 최고로 ${hard.toFixed(1)}개 (묶음 전체는 똑같이 21개)`);
 }
 
 // The operator switch applies to the room (all roulettes): off = the old odds, on = a fresh block.
@@ -150,7 +153,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
 {
   const s = room();
   const rnd = seeded(11);
-  while (s.inventory[0].issued < 20) L.draw(s, { requestId: rid(), peak: 100, slotIds: [s.inventory[0].id, s.inventory[4].id] }, rnd);
+  while (s.inventory[0].issued < 21) L.draw(s, { requestId: rid(), peak: 100, slotIds: [s.inventory[0].id, s.inventory[4].id] }, rnd);
   const r = L.draw(s, { requestId: rid(), peak: 100, slotIds: [s.inventory[0].id] }, rnd);
   assert.equal(r.ok, true);
 }
@@ -160,7 +163,7 @@ const NAMES = ['키캡', '말랑이', '연습장', '과자', '핫팩'];
   const s = room();
   for (let i = 0; i < 30; i++) L.draw(s, { requestId: rid(), peak: 50, slotIds: ids(s) }, Math.random);
   const given = issued(s);
-  const changed = Stock.parseRewardText(txt.replace('|140|20', '|140|9'));
+  const changed = Stock.parseRewardText(txt.replace('키캡|120', '키캡|120|9'));
   assert.equal(L.syncStandard(s, changed), true);
   assert.deepEqual(issued(s), given);
   assert.equal(s.inventory[0].perBlock, 9);

@@ -94,12 +94,12 @@
   // factor. Better grades always get a smaller factor, so at every shake power
   // grade 1 is the rarest and it never runs out before the lower grades.
   // A stronger shake raises the better grades' factors.
-  // Set so that with the event list (140/130/110/140/190) the first-draw chance at the
+  // Set so that with the event list (120/120/110/140/190) the first-draw chance at the
   // top shake power is 5% for grade 1 (키캡) and 10% for grade 2 (말랑이); lower powers
   // scale down from there (about 1.6% / 5% at the weakest). Grades 3–5 share the rest.
   const STOCK_BOOST = [
-    [0.044,0.144,0.50,0.75,1.00], [0.063,0.179,0.58,0.80,1.00], [0.084,0.208,0.65,0.80,0.85],
-    [0.108,0.247,0.75,0.78,0.72], [0.131,0.283,0.85,0.75,0.60]
+    [0.051,0.156,0.50,0.75,1.00], [0.074,0.194,0.58,0.80,1.00], [0.098,0.225,0.65,0.80,0.85],
+    [0.126,0.268,0.75,0.78,0.72], [0.153,0.307,0.85,0.75,0.60]
   ];
   const DRAW_MODES = ['stock','grade'];
   const gradeOf = item => clamp(Math.round(Number(item && item.grade)||GRADES),1,GRADES);
