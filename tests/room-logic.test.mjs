@@ -15,12 +15,12 @@ function room(rows = Stock.parseRewardText(txt), mode = 'stock') {
 }
 const ids = s => s.inventory.map(r => r.id);
 
-// Default list = the five event prizes, 764 draws in total.
+// Default list = the five event prizes, 714 draws in total.
 {
   const s = room();
   assert.deepEqual(s.inventory.map(r => [r.grade, r.name, r.limit]), [
-    [1, '크리스마스 키캡(3세트)', 150], [2, '크리스마스 말랑이', 140], [3, '카카오프렌즈 연습장', 120],
-    [4, '랜덤과자', 154], [5, '핫팩 2개', 200]]);
+    [1, '크리스마스 키캡', 140], [2, '크리스마스 말랑이', 130], [3, '카카오프렌즈 연습장', 110],
+    [4, '랜덤과자', 144], [5, '핫팩 2개', 190]]);
   assert.equal(L.initialize(s, { rows: [] }).ok, false, 'a room is seeded only once');
 }
 
@@ -32,8 +32,8 @@ for (const mode of ['stock', 'grade']) {
     const r = L.draw(s, { requestId: rid(), peak: (i * 37) % 101, slotIds: ids(s), device: '룰렛-' + (i % 8) }, Math.random);
     if (r.ok) ok++; else { assert.equal(r.error, 'empty'); empty++; }
   }
-  assert.equal(ok, 764, mode + ': exactly the total stock is given out');
-  assert.equal(empty, 1200 - 764);
+  assert.equal(ok, 714, mode + ': exactly the total stock is given out');
+  assert.equal(empty, 1200 - 714);
   for (const row of s.inventory) assert.equal(row.issued, row.limit, mode + ': every prize ends at its limit, never above');
 }
 

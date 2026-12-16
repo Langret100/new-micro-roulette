@@ -9,7 +9,7 @@
   const DATA = 'e95dca4b-251d-470a-a062-fa1922dfa9a8';
   const PERIOD = 'e95dfb24-251d-470a-a062-fa1922dfa9a8';
   // Fallback when 보상명단.txt cannot be read. Grade 1 = best, 5 = lowest.
-  const DEFAULT_ROWS = [{grade:1,name:'크리스마스 키캡(3세트)',limit:150},{grade:2,name:'크리스마스 말랑이',limit:140},{grade:3,name:'카카오프렌즈 연습장',limit:120},{grade:4,name:'랜덤과자',limit:154},{grade:5,name:'핫팩 2개',limit:200}];
+  const DEFAULT_ROWS = [{grade:1,name:'크리스마스 키캡',limit:140},{grade:2,name:'크리스마스 말랑이',limit:130},{grade:3,name:'카카오프렌즈 연습장',limit:110},{grade:4,name:'랜덤과자',limit:144},{grade:5,name:'핫팩 2개',limit:190}];
   const GRADE_NAMES=['','1등급','2등급','3등급','4등급','5등급'];
   const GRADE_LABELS=['','1등급 (최상)','2등급','3등급','4등급','5등급 (최하)'];
   const MODE_LABELS={stock:'남은 수량 비례',grade:'등급 확률 고정'};
