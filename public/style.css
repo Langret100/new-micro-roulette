@@ -475,9 +475,9 @@ body::before,.wheel-section::before{background:none!important;opacity:0!importan
 .peak-reading strong{font-size:1.3em}
 .reward-source{margin:-6px 0 10px;color:#a2d4ca;font-size:12px}
 .editor-modal{max-height:min(95dvh,950px);overflow:auto}
-.editor-table-head,.editor-row{grid-template-columns:minmax(95px,1.7fr) minmax(70px,1fr) minmax(70px,.8fr) minmax(70px,.8fr) 24px!important}
+.editor-table-head,.editor-row{grid-template-columns:minmax(95px,1.7fr) minmax(70px,1fr) minmax(62px,.8fr) minmax(56px,.7fr) minmax(62px,.8fr) 24px!important}
 .entry-grade{min-width:0;width:100%;background:#180d37;color:#ffeaba;border:1px solid #7964a4;border-radius:8px;padding:9px 2px}
-@media(max-width:580px){.editor-modal{padding:15px}.editor-table-head,.editor-row{grid-template-columns:minmax(80px,1.5fr) 65px 60px 60px 22px!important;gap:5px!important}.entry-grade{font-size:11px}.shake-timer{top:1%;font-size:clamp(44px,12vw,74px)}}
+@media(max-width:580px){.editor-modal{padding:15px}.editor-table-head,.editor-row{grid-template-columns:minmax(70px,1.5fr) 60px 52px 46px 52px 22px!important;gap:4px!important}.entry-grade{font-size:11px}.shake-timer{top:1%;font-size:clamp(44px,12vw,74px)}}
 
 /* High-speed perceptual feedback: compositor-only streaks and wheel blur. */
 .turbo-streaks{position:absolute;inset:1%;margin:auto;width:min(99dvh,calc(100vw - 320px),1080px);aspect-ratio:1;border-radius:50%;pointer-events:none;z-index:0;opacity:0;
@@ -946,3 +946,8 @@ body::before,.wheel-section::before{background:none!important;opacity:0!importan
 .connection-indicator.reconnecting i{background:#ffc857;box-shadow:0 0 11px #ffc857;animation:bleReconnectPulse 1s ease-in-out infinite}
 @keyframes bleReconnectPulse{0%,100%{opacity:1}50%{opacity:.25}}
 @media (prefers-reduced-motion:reduce){.connection-indicator.reconnecting i{animation:none}}
+
+.quota-line{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:4px 0 2px;font-size:14px;color:#ffeaba}
+.quota-line label{display:flex;align-items:center;gap:7px;cursor:pointer}
+.quota-line input[type=checkbox]{width:20px;height:20px;accent-color:#ffca72;flex:none}
+.quota-line input[type=number]{width:72px;min-height:34px;border:1px solid #795baf;border-radius:8px;background:#180d37;color:#ffeaba;padding:4px 8px}

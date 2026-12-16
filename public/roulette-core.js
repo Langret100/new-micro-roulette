@@ -138,6 +138,25 @@
     for (let i=0;i<items.length;i++){roll-=weights[i];if(roll<0)return items[i];}
     return items[items.length-1];
   }
+  // '100번 단위' mode: the server counts out a fixed number of each prize per 100 spins
+  // (allowance = how many of each are still left in this 100). Shaking only changes WHO
+  // gets them inside the 100: a stronger shake tilts toward the better grades a little.
+  // Columns are grades 1..5, rows are shake power tiers (weakest first).
+  const QUOTA_TILT = [
+    [0.60,0.70,0.85,1.00,1.15], [0.80,0.85,0.92,1.00,1.07], [1.00,1.00,1.00,1.00,1.00],
+    [1.25,1.20,1.08,1.00,0.92], [1.50,1.40,1.15,1.00,0.85]
+  ];
+  /** Pick by what is left of this 100's counts. Returns null when none of `items` has any left. */
+  function chooseByQuota(items, peakPower, random, allowance) {
+    const tilt = QUOTA_TILT[rewardTier(peakPower)];
+    const weights = items.map(item => Math.max(0, Number(allowance && allowance[item.id]) || 0) * tilt[gradeOf(item)-1]);
+    const total = weights.reduce((a,b)=>a+b,0);
+    if (!(total > 0)) return null;
+    let roll = unit(random) * total;
+    for (let i=0;i<items.length;i++){ if(!weights[i])continue; roll-=weights[i]; if(roll<0)return items[i]; }
+    for (let i=items.length-1;i>=0;i--) if (weights[i]) return items[i];
+    return null;
+  }
   function chooseReward(items, peakPower, random=Math.random, mode='grade') {
     if (!items.length) throw new Error('No available rewards');
     return mode === 'stock' ? chooseByStock(items, peakPower, random) : chooseByGrade(items, peakPower, random);
@@ -286,5 +305,5 @@
       return false;
     }
   }
-  return { TAU, clamp, wrap, winningIndex, sanitizePrizes, ShakeDetector, WheelGame, rewardTier, chooseReward, GRADE_WEIGHTS, STOCK_BOOST, GRADES, DRAW_MODES, PENDING };
+  return { TAU, clamp, wrap, winningIndex, sanitizePrizes, ShakeDetector, WheelGame, rewardTier, chooseReward, chooseByQuota, GRADE_WEIGHTS, STOCK_BOOST, QUOTA_TILT, GRADES, DRAW_MODES, PENDING };
 });

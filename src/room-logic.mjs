@@ -16,7 +16,7 @@ export class RoomError extends Error {
 
 export function freshState() {
   return {
-    version: 0, initialized: false, drawMode: 'stock', source: '',
+    version: 0, initialized: false, drawMode: 'stock', quotaMode: true, blockSize: Stock.BLOCK_SIZE, source: '',
     inventory: [], history: [], results: [], cancelled: [], seq: 0, updatedAt: 0,
   };
 }
@@ -31,12 +31,114 @@ function remember(list, item, max) { list.push(item); if (list.length > max) lis
 export function publicState(state, extra = {}) {
   return {
     version: state.version, initialized: state.initialized, drawMode: state.drawMode,
+    quotaMode: quotaOn(state), blockSize: blockSizeOf(state), quota: quotaOn(state) ? quotaView(state) : null,
     source: state.source, updatedAt: state.updatedAt,
     inventory: state.inventory.map(row => ({ ...row })),
     history: state.history.slice(0, SENT_HISTORY),
     counts: Stock.counts(state.inventory),
     ...extra,
   };
+}
+
+/* ───────── N번마다 개수 mode (default N = 120) ─────────
+ * Prizes are counted out per block of N spins, counted over all roulettes together. At the start of a block every prize gets
+ * a count for the block: prizes with a set "묶음당 개수" (perBlock) get that many, the rest
+ * of the block is shared by the other prizes in proportion to what is left of them. Inside the
+ * block the server only draws prizes whose count is not used up, so after each 100 spins the
+ * numbers are exactly the block's counts (wins that are cancelled or undone go back in).
+ * A new block starts when N prizes of the block are out, when the prize list or totals
+ * change, or after a reset. The last block is smaller when fewer than N prizes are left.
+ * When the prizes without a set count are all gone, the rest of a block goes to the others. */
+export const quotaOn = state => state.quotaMode !== false;
+export const blockSizeOf = state => (Number.isInteger(state.blockSize) && state.blockSize >= Stock.MIN_BLOCK && state.blockSize <= Stock.MAX_BLOCK ? state.blockSize : Stock.BLOCK_SIZE);
+const remainingOf = row => (row.limit === null ? Infinity : Math.max(0, row.limit - (row.issued || 0)));
+
+/** Hand out n units over items by weight (largest share first), never above cap. */
+function apportion(n, items, weightOf, capOf, out) {
+  const w = items.map(weightOf), cap = items.map(capOf), got = items.map(() => 0);
+  const W = w.reduce((a, b) => a + b, 0);
+  let given = 0;
+  if (!(W > 0)) return 0;
+  while (given < n) {
+    let best = -1, bestGap = -Infinity;
+    items.forEach((_, i) => {
+      if (got[i] >= cap[i] || !(w[i] > 0)) return;
+      const gap = (n * w[i]) / W - got[i];
+      if (gap > bestGap + 1e-12) { bestGap = gap; best = i; }
+    });
+    if (best < 0) break;
+    got[best] += 1; given += 1;
+  }
+  items.forEach((item, i) => { out[item.id] = (out[item.id] || 0) + got[i]; });
+  return given;
+}
+
+/** Counts for one block of `size` spins from the current stock. */
+export function planBlock(inventory, size = Stock.BLOCK_SIZE) {
+  const quotas = {};
+  const rows = inventory.filter(r => remainingOf(r) > 0);
+  const finite = rows.map(remainingOf).filter(Number.isFinite);
+  const unlimitedWeight = finite.length ? Math.max(1, ...finite) : 100;
+  const weightLeft = r => (Number.isFinite(remainingOf(r)) ? remainingOf(r) : unlimitedWeight);
+  const fixed = rows.filter(r => r.perBlock !== null && r.perBlock !== undefined);
+  const auto = rows.filter(r => r.perBlock === null || r.perBlock === undefined);
+  const fixedWant = fixed.reduce((a, r) => a + Math.min(r.perBlock, remainingOf(r)), 0);
+  if (fixedWant >= size) {
+    // Smaller last block: the set counts shrink together.
+    apportion(size, fixed, r => r.perBlock, remainingOf, quotas);
+    return quotas;
+  }
+  fixed.forEach(r => { quotas[r.id] = Math.min(r.perBlock, remainingOf(r)); });
+  let left = size - fixedWant;
+  left -= apportion(left, auto, weightLeft, remainingOf, quotas);
+  // Nothing without a set count is left: the rest of the block goes to what is still there.
+  if (left > 0) apportion(left, rows, r => weightLeft(r) - (quotas[r.id] || 0), r => remainingOf(r) - (quotas[r.id] || 0), quotas);
+  return quotas;
+}
+
+const blockSignature = inventory => inventory.map(r => `${r.id}:${r.limit === null ? '' : r.limit}:${r.perBlock ?? ''}`).join(',');
+const blockUsed = (state, block) => state.inventory.reduce((sum, r) => sum + (r.id in block.base ? (r.issued || 0) - block.base[r.id] : 0), 0);
+export function blockLeft(state, block) {
+  const left = {};
+  state.inventory.forEach(r => {
+    if (!(r.id in block.quotas)) return;
+    left[r.id] = Math.max(0, block.quotas[r.id] - ((r.issued || 0) - block.base[r.id]));
+  });
+  return left;
+}
+function blockStillGoing(state, block) {
+  if (!block || block.sig !== blockSignature(state.inventory)) return false;
+  if (blockUsed(state, block) >= block.size) return false;
+  const left = blockLeft(state, block);
+  return Stock.available(state.inventory).some(r => left[r.id] > 0);
+}
+function newBlock(state) {
+  const finiteLeft = state.inventory.reduce((a, r) => a + (Number.isFinite(remainingOf(r)) ? remainingOf(r) : 0), 0);
+  const size = state.inventory.some(r => r.limit === null && Stock.available([r]).length)
+    ? blockSizeOf(state) : Math.min(blockSizeOf(state), finiteLeft);
+  if (size <= 0) return null;
+  const base = {};
+  state.inventory.forEach(r => { base[r.id] = r.issued || 0; });
+  return { no: (state.quotaBlockNo || 0) + 1, size, quotas: planBlock(state.inventory, size), base, sig: blockSignature(state.inventory) };
+}
+/** The block a draw uses now; starts the next one when needed (stored in state). */
+export function ensureBlock(state) {
+  if (blockStillGoing(state, state.quotaBlock)) return state.quotaBlock;
+  const block = newBlock(state);
+  state.quotaBlock = block;
+  if (block) state.quotaBlockNo = block.no;
+  return block;
+}
+function clearBlock(state, restartCount) {
+  delete state.quotaBlock;
+  if (restartCount) state.quotaBlockNo = 0;
+}
+/** What the screens show: the running block, or the counts the next block would get. */
+function quotaView(state) {
+  const block = blockStillGoing(state, state.quotaBlock) ? state.quotaBlock : newBlock(state);
+  if (!block) return null;
+  const running = block === state.quotaBlock;
+  return { no: block.no, size: block.size, used: running ? blockUsed(state, block) : 0, quotas: { ...block.quotas }, left: blockLeft(state, block) };
 }
 
 function checkRequestId(id) {
@@ -69,7 +171,13 @@ export function draw(state, body, random) {
       : { ok: false, error: 'empty', message: '방금 남은 상품이 모두 나갔어요.' };
   }
   const peak = Core.clamp(Math.round(Number(body?.peak) || 0), 0, 100);
-  const chosen = Core.chooseReward(pool, peak, random, state.drawMode);
+  let chosen = null, block = null;
+  if (quotaOn(state)) {
+    block = ensureBlock(state);
+    if (block) chosen = Core.chooseByQuota(pool, peak, random, blockLeft(state, block));
+  }
+  // Fallback (the mode is off, or this wheel shows none of what is left in the block).
+  if (!chosen) chosen = Core.chooseReward(pool, peak, random, state.drawMode);
   if (!Stock.award(state.inventory, chosen.id)) throw new RoomError('internal', '재고 차감에 실패했습니다.', 500);
   state.seq += 1;
   const record = {
@@ -77,6 +185,7 @@ export function draw(state, body, random) {
     peak, device: text(body?.device, 24) || '이름 없음', time: nowMs(),
     shakes: Core.clamp(Math.round(Number(body?.shakes) || 0), 0, 9999), manual: !!body?.manual,
   };
+  if (block) record.block = block.no;
   state.history.unshift(record);
   if (state.history.length > MAX_HISTORY) state.history.length = MAX_HISTORY;
   remember(state.results, { requestId, recordId: record.id, prizeId: chosen.id }, MAX_RESULTS);
@@ -115,6 +224,26 @@ function setMode(state, mode) {
   state.drawMode = mode;
 }
 
+/** Check settings in a save before anything is changed, so a bad value changes nothing. */
+function checkSettings(body) {
+  if (body?.drawMode !== undefined && !Core.DRAW_MODES.includes(body.drawMode)) throw new RoomError('bad-request', '추첨 방식이 잘못되었습니다.');
+  const size = body?.blockSize;
+  if (size !== undefined && size !== null && size !== '' && !(Number.isInteger(Number(size)) && Number(size) >= Stock.MIN_BLOCK && Number(size) <= Stock.MAX_BLOCK)) {
+    throw new RoomError('bad-request', `묶음 크기는 ${Stock.MIN_BLOCK}~${Stock.MAX_BLOCK}번 사이로 정해 주세요.`);
+  }
+}
+
+function setQuotaMode(state, on, size) {
+  if (size !== undefined && size !== null && size !== '') {
+    const n = Number(size);
+    if (!Number.isInteger(n) || n < Stock.MIN_BLOCK || n > Stock.MAX_BLOCK) throw new RoomError('bad-request', `묶음 크기는 ${Stock.MIN_BLOCK}~${Stock.MAX_BLOCK}번 사이로 정해 주세요.`);
+    if (n !== blockSizeOf(state)) { state.blockSize = n; clearBlock(state, false); }
+  }
+  if (typeof on !== 'boolean' || on === quotaOn(state)) return;
+  state.quotaMode = on;
+  clearBlock(state, false); // turning it on starts a fresh block
+}
+
 /**
  * Save the operator editor. Each row carries baseIssued = the issued count the
  * editor showed when it opened; prizes drawn by other roulettes meanwhile are
@@ -123,6 +252,7 @@ function setMode(state, mode) {
 export function saveInventory(state, body) {
   const rows = Array.isArray(body?.rows) ? body.rows : null;
   if (!rows) throw new RoomError('bad-request', '상품 목록이 없습니다.');
+  checkSettings(body);
   let normalized;
   try { normalized = Stock.normalizeInventory(rows); } catch (e) { throw new RoomError('invalid', e.message); }
   normalized.forEach((row, i) => {
@@ -134,6 +264,7 @@ export function saveInventory(state, body) {
   });
   state.inventory = normalized;
   setMode(state, body?.drawMode);
+  setQuotaMode(state, body?.quotaMode, body?.blockSize);
   state.source = text(body?.source, 40) || '운영자 수정';
   state.initialized = true;
   touch(state);
@@ -142,11 +273,14 @@ export function saveInventory(state, body) {
 
 /** Restore a backup file: replaces stock and clears history. */
 export function replaceAll(state, body) {
+  checkSettings(body);
   let normalized;
   try { normalized = Stock.normalizeInventory(body?.inventory); } catch (e) { throw new RoomError('invalid', e.message); }
   state.inventory = normalized;
   state.history = [];
   setMode(state, body?.drawMode);
+  setQuotaMode(state, body?.quotaMode, body?.blockSize);
+  clearBlock(state, true);
   state.source = text(body?.source, 40) || '백업 불러오기';
   state.initialized = true;
   touch(state);
@@ -187,13 +321,14 @@ export function resetStock(state, standardRows) {
   }
   state.inventory.forEach(row => { row.issued = 0; });
   state.history = [];
+  clearBlock(state, true);
   touch(state);
   return { ok: true };
 }
 
 /** Short fingerprint of the standard list, so the room knows which version it already applied. */
 export function standardStamp(rows) {
-  const textForm = rows.map(r => `${r.grade}|${r.name}|${r.limit === null ? '' : r.limit}`).join('\n');
+  const textForm = rows.map(r => `${r.grade}|${r.name}|${r.limit === null ? '' : r.limit}` + (r.perBlock === null || r.perBlock === undefined ? '' : `|${r.perBlock}`)).join('\n');
   let h = 0x811c9dc5;
   for (let i = 0; i < textForm.length; i++) { h ^= textForm.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
   return 'std-' + h.toString(16).padStart(8, '0');

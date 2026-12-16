@@ -165,15 +165,17 @@
   <div class="editor-modal">
     <div class="panel-heading"><h2 id="editTitle">⚙ 상품 명단·재고 관리</h2><button id="closeEditor" class="icon-close" aria-label="닫기">✕</button></div>
     <p>상품별 등급을 고르세요. <strong>1등급이 최상, 5등급이 최하</strong>예요. 상품 이름과 <strong>총 지급 가능 수량</strong>을 입력하고, 비워 두면 무제한이에요. <strong>지급 완료</strong> 숫자를 고쳐 재고를 보정할 수도 있어요. 저장하면 <strong>같은 방의 모든 룰렛에 바로 적용</strong>되고, 편집하는 동안 다른 룰렛에서 나간 수량은 저장할 때 자동으로 더해져요.</p>
+    <div class="quota-line"><label><input id="quotaMode" type="checkbox"> 📦 <b>정해진 횟수마다 개수 정하기</b></label><label>묶음 <input id="blockSize" type="number" min="10" max="1000" step="1" inputmode="numeric" value="120" aria-label="몇 번마다 셀지">번마다</label></div>
+    <p class="backup-note">켜면 <b>모든 룰렛을 합쳐</b> 정한 횟수(묶음)만큼 뽑을 때마다 각 상품이 <b>묶음당</b> 칸의 개수만큼 정확히 나가요. 빈칸(자동)인 상품은 묶음의 나머지를 남은 재고 비율로 나눠 가져요. 세게 흔들면 그 묶음 안에서 좋은 등급을 조금 더 먼저 받아요. 끄면 아래 추첨 방식을 써요.</p>
     <div class="mode-line"><label for="drawMode">🎲 추첨 방식</label><select id="drawMode"><option value="stock">남은 수량 비례 (추천)</option><option value="grade">등급 확률 고정</option></select></div>
     <p class="backup-note"><b>남은 수량 비례</b>: 좋은 등급일수록 항상 덜 나오고, 남은 개수에 맞춰 조절돼 키캡이 먼저 떨어지지 않아요. 세게 흔들면 좋은 등급이 더 잘 나와요. <b>등급 확률 고정</b>: 흔든 힘에 따라 등급별 확률이 정해져요(최고 붉은 구간은 5등급 제외).</p>
-    <div class="editor-table-head"><span>상품 이름</span><span>등급</span><span>총 수량</span><span>지급 완료</span><span></span></div>
+    <div class="editor-table-head"><span>상품 이름</span><span>등급</span><span>총 수량</span><span>묶음당</span><span>지급 완료</span><span></span></div>
     <div id="inventoryEditorRows" class="editor-rows"></div>
     <div class="editor-secondary"><button id="addPrize" class="btn btn-outline btn-small">＋ 상품 추가</button><span>최대 16종 · 남은 수량 0이면 모든 룰렛에서 자동 제외</span></div>
     <div id="editorHelp" class="editor-help" role="status">변경 후 '저장'을 눌러 적용하세요.</div>
     <div class="editor-actions"><button id="resetIssued" class="btn btn-outline">↺ 지급량 초기화</button><button id="savePrizes" class="btn btn-primary">✓ 상품·재고 저장</button></div>
     <div class="backup-actions"><button id="importTxt" class="btn btn-outline" type="button">↑ 등급별 TXT 불러오기</button><input id="importTxtFile" type="file" accept=".txt,text/plain" hidden><button id="exportTxt" class="btn btn-outline" type="button">↓ TXT 내보내기</button></div>
-    <p class="backup-note">TXT 한 줄 형식: <code>등급|상품명|총수량</code> (예: <code>1|크리스마스 키캡|140</code>). 등급 1(최상)~5(최하), 수량 생략 시 무제한. TXT 가져온 다음 <b>저장</b>을 눌러야 반영됩니다.</p>
+    <p class="backup-note">TXT 한 줄 형식: <code>등급|상품명|총수량|묶음당개수</code> (예: <code>1|크리스마스 키캡|140|15</code>, 묶음당개수는 생략하면 자동). 등급 1(최상)~5(최하), 수량 생략 시 무제한. TXT 가져온 다음 <b>저장</b>을 눌러야 반영됩니다.</p>
     <div class="backup-actions"><button id="exportPrizes" class="btn btn-outline" type="button">↓ 상품·재고 백업</button><button id="importPrizes" class="btn btn-outline" type="button">↑ 상품·재고 불러오기</button><input id="importPrizesFile" type="file" accept=".json,application/json" hidden></div>
     <p class="backup-note">백업 파일을 불러오면 같은 방 모든 룰렛의 상품·재고를 교체하고 당첨 기록은 초기화합니다.</p>
     <div class="editor-reset"><button id="resetPrizes" class="link-btn muted">기본 명단(보상명단.txt)으로 전체 교체</button></div>

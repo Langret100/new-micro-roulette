@@ -10,7 +10,9 @@ const rid = () => 'test-req-' + (++seq).toString().padStart(6, '0');
 function room(rows = Stock.parseRewardText(txt), mode = 'stock') {
   const s = L.freshState();
   assert.equal(L.initialize(s, { rows }).ok, true);
-  s.drawMode = mode;
+  // mode 'quota' = 'N번마다 개수' on (the default for a new room); otherwise it is off and drawMode decides.
+  s.quotaMode = mode === 'quota';
+  if (mode !== 'quota') s.drawMode = mode;
   return s;
 }
 const ids = s => s.inventory.map(r => r.id);
@@ -25,7 +27,7 @@ const ids = s => s.inventory.map(r => r.id);
 }
 
 // The whole event: thousands of draws from 8 roulettes never give more than the stock.
-for (const mode of ['stock', 'grade']) {
+for (const mode of ['stock', 'grade', 'quota']) {
   const s = room(undefined, mode);
   let ok = 0, empty = 0;
   for (let i = 0; i < 1200; i++) {

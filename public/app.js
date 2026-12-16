@@ -9,10 +9,11 @@
   const DATA = 'e95dca4b-251d-470a-a062-fa1922dfa9a8';
   const PERIOD = 'e95dfb24-251d-470a-a062-fa1922dfa9a8';
   // Fallback when 보상명단.txt cannot be read. Grade 1 = best, 5 = lowest.
-  const DEFAULT_ROWS = [{grade:1,name:'크리스마스 키캡',limit:140},{grade:2,name:'크리스마스 말랑이',limit:130},{grade:3,name:'카카오프렌즈 연습장',limit:110},{grade:4,name:'랜덤과자',limit:140},{grade:5,name:'핫팩 2개',limit:190}];
+  const DEFAULT_ROWS = [{grade:1,name:'크리스마스 키캡',limit:140,perBlock:20},{grade:2,name:'크리스마스 말랑이',limit:130,perBlock:20},{grade:3,name:'카카오프렌즈 연습장',limit:110},{grade:4,name:'랜덤과자',limit:140},{grade:5,name:'핫팩 2개',limit:190}];
   const GRADE_NAMES=['','1등급','2등급','3등급','4등급','5등급'];
   const GRADE_LABELS=['','1등급 (최상)','2등급','3등급','4등급','5등급 (최하)'];
   const MODE_LABELS={stock:'남은 수량 비례',grade:'등급 확률 고정'};
+  const quotaLabel=()=>`${blockSize}번마다 개수`;
   const SOUND_FILES=['start','shake','tick','boost','reveal','win','soldout','brake','countdown','legendary'];
   const COLORS=['#8760EA','#FF82B8','#FFCD60','#45D5CD','#AD78EF','#FF9882','#63C7F9','#B3DE76','#F6B75B','#C38BF7','#5CCCA2','#E994C8','#90A8FE','#EEC267','#6ED8E1','#FB9393'];
   const $=id=>document.getElementById(id);
@@ -20,7 +21,9 @@
   function load(key, fallback){try{let v=localStorage.getItem(key);return v===null?fallback:JSON.parse(v);}catch(_){return fallback;}}
   function save(key,data){try{localStorage.setItem(key,JSON.stringify(data));}catch(_){storageError=true;showWarning('⚠ 브라우저 저장이 차단되어 이 기기 설정(방 코드·접속 키 등)이 새로고침 후 사라질 수 있습니다. 브라우저 저장소를 허용해 주세요.');}}
   // Prizes, stock and history come from the shared server (see Shared below).
-  let inventory=[],history=[],drawMode='stock',serverVersion=-1,serverScreens=0;
+  let inventory=[],history=[],drawMode='stock',quotaMode=true,quotaInfo=null,blockSize=120,serverVersion=-1,serverScreens=0;
+  // What the shared server uses to pick: 'N번마다 개수' when on, otherwise the chosen draw mode.
+  const modeLabel=()=>quotaMode?quotaLabel()+(quotaInfo?` (${quotaInfo.no}번째 묶음 · ${quotaInfo.used}/${quotaInfo.size}번)`:''):(MODE_LABELS[drawMode]||drawMode);
   let autoNext=load('capsule-auto',true)!==false;
   const readDuration=v=>Number.isInteger(Number(v))&&Number(v)>=3&&Number(v)<=10?Number(v):4;
   let spinDurationSec=readDuration(load('capsule-spin-duration',4));
@@ -163,7 +166,7 @@
       $('serverState').classList.toggle('offline',!on);
       $('serverState').querySelector('span').textContent=statusText();
       $('serverDiagnostics').textContent=on
-        ?`✓ ${statusText()} · 이 기기: ${cfg.device} · 추첨 방식: ${MODE_LABELS[drawMode]||drawMode}`
+        ?`✓ ${statusText()} · 이 기기: ${cfg.device} · 추첨 방식: ${modeLabel()}`
         :`⚠ ${statusText()} · 연결이 돌아올 때까지 실제 추첨은 멈춰요(연습 회차는 가능).`;
       $('undoLast').disabled=!on||!myLastRecord();
       $('clearHistory').disabled=!on;
@@ -321,8 +324,11 @@
     try{inventory=Stock.normalizeInventory(state.inventory);}catch(_){inventory=[];}
     history=Array.isArray(state.history)?state.history:[];
     drawMode=state.drawMode==='grade'?'grade':'stock';
+    quotaMode=state.quotaMode!==false;
+    blockSize=Number.isInteger(state.blockSize)?state.blockSize:120;
+    quotaInfo=quotaMode&&state.quota&&typeof state.quota==='object'?state.quota:null;
     serverScreens=Number(state.screens)||0;
-    rewardSource=state.initialized?`공유 서버 · ${state.source||'명단'} · ${MODE_LABELS[drawMode]}`:'공유 서버 · 기본 명단 준비 중';
+    rewardSource=state.initialized?`공유 서버 · ${state.source||'명단'} · ${quotaMode?quotaLabel():MODE_LABELS[drawMode]}`:'공유 서버 · 기본 명단 준비 중';
     Shared.markLoaded(state);
     renderPrizes();renderHistory();Shared.renderStatus();
     // Between rounds, the wheel follows the shared stock (e.g. another roulette took the last one).
@@ -699,7 +705,9 @@
     game.onChoose=peak=>{
       if(demoRound){
         // Practice rounds stay on this device and never touch the shared stock.
-        const selected=window.RouletteCore.chooseReward(roundSlots,peak,secureRandom,drawMode);
+        // In 'N번마다 개수' mode practice follows what is left in the current block (nothing is used up).
+        const selected=(quotaMode&&quotaInfo&&window.RouletteCore.chooseByQuota(roundSlots,peak,secureRandom,quotaInfo.left))
+          ||window.RouletteCore.chooseReward(roundSlots,peak,secureRandom,drawMode);
         return roundSlots.findIndex(row=>row.id===selected.id);
       }
       requestServerDraw();
@@ -1268,13 +1276,14 @@
     const grade=document.createElement('select');grade.className='entry-grade';grade.setAttribute('aria-label','보상 등급');
     for(let g=1;g<=5;g++){const opt=document.createElement('option');opt.value=String(g);opt.textContent=GRADE_LABELS[g];grade.append(opt);}grade.value=String(row.grade||5);
     const limit=document.createElement('input');limit.type='number';limit.className='entry-limit';limit.inputMode='numeric';limit.min='0';limit.max=String(Stock.MAX_STOCK);limit.step='1';limit.placeholder='무제한';limit.value=row.limit===null?'':String(row.limit);limit.setAttribute('aria-label','총 지급 가능 수량, 비우면 무제한');
+    const perBlock=document.createElement('input');perBlock.type='number';perBlock.className='entry-per-block';perBlock.inputMode='numeric';perBlock.min='0';perBlock.max=String(Stock.MAX_BLOCK);perBlock.step='1';perBlock.placeholder='자동';perBlock.value=row.perBlock===null||row.perBlock===undefined?'':String(row.perBlock);perBlock.setAttribute('aria-label','한 묶음에 나갈 개수, 비우면 남은 재고 비율로 자동');
     const issued=document.createElement('input');issued.type='number';issued.className='entry-issued';issued.inputMode='numeric';issued.min='0';issued.max=String(Stock.MAX_STOCK);issued.step='1';issued.value=String(row.issued);issued.setAttribute('aria-label','이미 지급한 수량');
     const remove=document.createElement('button');remove.className='remove-row';remove.type='button';remove.textContent='✕';remove.title='상품 삭제';remove.setAttribute('aria-label',row.name+' 삭제');
     remove.addEventListener('click',()=>{
       if($('inventoryEditorRows').children.length===1){$('editorHelp').textContent='최소 1종의 상품은 남겨 주세요.';return;}
       div.remove();$('editorHelp').textContent='상품을 삭제했습니다. 저장 버튼을 눌러 적용하세요.';
     });
-    div.append(name,grade,limit,issued,remove);return div;
+    div.append(name,grade,limit,perBlock,issued,remove);return div;
   }
   function openEditor(){
     if(game.state==='spinning'||game.state==='choosing'||pendingReveal||drawInFlight){showWarning('룰렛 회전·결과 공개 중에는 상품을 바꿀 수 없어요.');return;}
@@ -1282,6 +1291,8 @@
     const rows=$('inventoryEditorRows');rows.replaceChildren();
     inventory.forEach(p=>rows.append(editorRow({...p,baseIssued:p.issued})));
     $('drawMode').value=drawMode;
+    $('quotaMode').checked=quotaMode;
+    $('blockSize').value=String(blockSize);
     $('editorHelp').textContent=Shared.ready()?'등급 1=최상 … 5=최하 · 총 수량 빈칸=무제한 · 저장하면 모든 룰렛에 바로 적용돼요.':'⚠ 공유 서버에 연결되어 있지 않아 지금은 저장할 수 없어요.';
     $('editorHelp').classList.remove('invalid');
     $('editOverlay').hidden=false;
@@ -1296,6 +1307,7 @@
     return Array.from($('inventoryEditorRows').children).map(row=>({
       id:row.dataset.id,name:row.querySelector('.entry-name').value,grade:row.querySelector('.entry-grade').value,
       limit:row.querySelector('.entry-limit').value,
+      perBlock:row.querySelector('.entry-per-block').value,
       issued:row.querySelector('.entry-issued').value,
       baseIssued:row.dataset.base===undefined?undefined:Number(row.dataset.base)
     }));
@@ -1306,7 +1318,7 @@
       const rows=gatherEditor();
       Stock.normalizeInventory(rows); // validate before sending
       button.disabled=true;$('editorHelp').classList.remove('invalid');$('editorHelp').textContent='공유 서버에 저장 중…';
-      await Shared.adminRequest('inventory',{method:'PUT',body:{rows,drawMode:$('drawMode').value,source:`${Shared.cfg.device}에서 수정`},timeoutMs:6000});
+      await Shared.adminRequest('inventory',{method:'PUT',body:{rows,drawMode:$('drawMode').value,quotaMode:$('quotaMode').checked,blockSize:Number($('blockSize').value),source:`${Shared.cfg.device}에서 수정`},timeoutMs:6000});
       $('editOverlay').hidden=true;nextRound();renderPrizes();resizeCanvas();
       showWarning('✓ 상품·재고를 저장했어요. 모든 룰렛에 적용됩니다.');
     }catch(e){$('editorHelp').textContent=(e.status===0?'서버에 연결할 수 없어 저장하지 못했어요. ':'')+e.message;$('editorHelp').classList.add('invalid');}
@@ -1383,7 +1395,7 @@
   $('savePrizes').addEventListener('click',savePrizes);
   $('exportPrizes').addEventListener('click',()=>{
     try{
-      const payload=JSON.stringify({format:'capsule-roulette-inventory',version:2,grades:'1=best..5=lowest',drawMode,exportedAt:new Date().toISOString(),inventory},null,2);
+      const payload=JSON.stringify({format:'capsule-roulette-inventory',version:2,grades:'1=best..5=lowest',drawMode,quotaMode,blockSize,exportedAt:new Date().toISOString(),inventory},null,2);
       const url=URL.createObjectURL(new Blob([payload],{type:'application/json'}));
       const link=document.createElement('a');link.href=url;link.download='캡슐룰렛_상품재고백업.json';
       document.body.append(link);link.click();link.remove();
@@ -1424,7 +1436,7 @@
       const imported=Stock.normalizeInventory(rows);
       if(!confirm(`상품 ${imported.length}종과 지급 수량을 불러올까요? 모든 룰렛의 상품·재고·당첨 기록을 교체합니다.`))return;
       cancelTimers();bonusQueued=false;bonusRound=false;
-      await Shared.adminRequest('replace',{method:'POST',body:{inventory:imported,drawMode:backup.drawMode,source:'백업 불러오기'},timeoutMs:6000});
+      await Shared.adminRequest('replace',{method:'POST',body:{inventory:imported,drawMode:backup.drawMode,quotaMode:typeof backup.quotaMode==='boolean'?backup.quotaMode:undefined,blockSize:Number.isInteger(backup.blockSize)?backup.blockSize:undefined,source:'백업 불러오기'},timeoutMs:6000});
       const container=$('inventoryEditorRows');container.replaceChildren();inventory.forEach(row=>container.append(editorRow({...row,baseIssued:row.issued})));
       $('editorHelp').classList.remove('invalid');$('editorHelp').textContent=`✓ 상품 ${inventory.length}종 불러오기 완료 · 지급 수량 포함 · 모든 룰렛에 적용됨`;
       nextRound();renderHistory();renderPrizes();resizeCanvas();
@@ -1433,7 +1445,7 @@
   $('addPrize').addEventListener('click',()=>{
     const rows=$('inventoryEditorRows');
     if(rows.children.length>=16){$('editorHelp').textContent='상품은 최대 16종입니다.';return;}
-    rows.append(editorRow({id:Stock.makeId(),name:'새 상품',grade:1,limit:null,issued:0}));
+    rows.append(editorRow({id:Stock.makeId(),name:'새 상품',grade:1,limit:null,issued:0,perBlock:null}));
     rows.lastElementChild.querySelector('.entry-name').focus();
   });
   $('resetIssued').addEventListener('click',()=>{

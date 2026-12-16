@@ -158,6 +158,35 @@ if (bLast) {
   console.log('lost reply → round voided, stock restored (draw attempts dropped:', dropped + ')');
 }
 
+// Operator switch 'N번마다 개수' on A: off / on and block size reach every roulette (room setting).
+{
+  await until(() => A.diag().state === 'ready' && !A.diag().server.inFlight, 5000, 'A idle for editor');
+  assert.match(B.$('serverDiagnostics').textContent, /120번마다 개수/, 'a new room starts with the mode on');
+  A.$('adminEdit').click();
+  assert.equal(A.$('editOverlay').hidden, false);
+  assert.equal(A.$('quotaMode').checked, true);
+  assert.equal(A.$('blockSize').value, '120');
+  A.$('quotaMode').checked = false;
+  A.w.document.querySelector('.entry-per-block').value = '3';
+  A.$('savePrizes').click();
+  await until(() => /남은 수량 비례/.test(B.$('serverDiagnostics').textContent), 4000, 'B sees the mode off');
+  let st = (await api('state')).state;
+  assert.equal(st.quotaMode, false);
+  assert.equal(st.inventory[0].perBlock, 3, 'per-block count saved from the editor');
+  A.$('adminEdit').click();
+  A.$('quotaMode').checked = true; A.$('blockSize').value = '50';
+  A.$('savePrizes').click();
+  await until(() => /50번마다 개수/.test(B.$('serverDiagnostics').textContent), 4000, 'B sees on, 50');
+  st = (await api('state')).state;
+  assert.equal(st.quotaMode, true); assert.equal(st.blockSize, 50);
+  // A bad size is refused with a message and nothing changes.
+  A.$('adminEdit').click(); A.$('blockSize').value = '3'; A.$('savePrizes').click();
+  await until(() => /묶음 크기/.test(A.$('editorHelp').textContent), 4000, 'bad size refused');
+  assert.equal((await api('state')).state.blockSize, 50);
+  A.$('closeEditor').click();
+  console.log('operator switch: off → B old odds, on with 50 → B shows it, bad size refused');
+}
+
 // Server unreachable: real shakes do nothing, practice still works.
 B.$('serverInput').value = 'http://127.0.0.1:9'; B.$('serverSave').click();
 await until(() => !B.diag().server.ready, 3000, 'B offline');
@@ -167,5 +196,5 @@ assert.match(B.$('mainTitle').textContent, /연결 중/);
 const before = (await api('state')).state.counts.issued;
 assert.equal(before, bLast ? 3 : 4);
 A.close(); B.close();
-console.log('PASS (app e2e): 2 roulettes, live sync, practice is local, server decides, exact stock, undo, offline block');
+console.log('PASS (app e2e): 2 roulettes, live sync, practice is local, server decides, exact stock, undo, block-mode switch for all, offline block');
 process.exit(0);
