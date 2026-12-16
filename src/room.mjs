@@ -3,6 +3,10 @@
 // the storage write, so two roulettes can never take the same last prize.
 import { DurableObject } from 'cloudflare:workers';
 import * as Logic from './room-logic.mjs';
+import Stock from '../public/inventory-core.js';
+// The standard prize list. 행사 재고 초기화 always goes back to it.
+import standardText from '../public/보상명단.txt';
+const standardRows = () => Stock.parseRewardText(standardText);
 
 const secureRandom = () => {
   const a = new Uint32Array(1);
@@ -20,6 +24,11 @@ export class RouletteRoom extends DurableObject {
     this.state = null;
     ctx.blockConcurrencyWhile(async () => {
       this.state = (await ctx.storage.get('state')) || Logic.freshState();
+      // A newly deployed 보상명단.txt replaces the prize list once (issued counts kept).
+      if (Logic.syncStandard(this.state, standardRows())) {
+        await ctx.storage.put('state', this.state);
+        this.broadcast(); // screens still attached after a wake-up see the new list at once
+      }
     });
     // Answer keep-alive pings without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
@@ -58,8 +67,8 @@ export class RouletteRoom extends DurableObject {
       undo: body => Logic.undo(this.state, body),
       inventory: body => Logic.saveInventory(this.state, body),
       replace: body => Logic.replaceAll(this.state, body),
-      init: body => Logic.initialize(this.state, body),
-      'reset-stock': () => Logic.resetStock(this.state),
+      init: body => Logic.initialize(this.state, body, standardRows()),
+      'reset-stock': () => Logic.resetStock(this.state, standardRows()),
       'clear-history': () => Logic.clearHistory(this.state),
     };
     const handler = handlers[action];

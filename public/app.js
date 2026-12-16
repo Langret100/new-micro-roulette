@@ -9,7 +9,7 @@
   const DATA = 'e95dca4b-251d-470a-a062-fa1922dfa9a8';
   const PERIOD = 'e95dfb24-251d-470a-a062-fa1922dfa9a8';
   // Fallback when 보상명단.txt cannot be read. Grade 1 = best, 5 = lowest.
-  const DEFAULT_ROWS = [{grade:1,name:'크리스마스 키캡',limit:140},{grade:2,name:'크리스마스 말랑이',limit:130},{grade:3,name:'카카오프렌즈 연습장',limit:110},{grade:4,name:'랜덤과자',limit:144},{grade:5,name:'핫팩 2개',limit:190}];
+  const DEFAULT_ROWS = [{grade:1,name:'크리스마스 키캡',limit:140},{grade:2,name:'크리스마스 말랑이',limit:130},{grade:3,name:'카카오프렌즈 연습장',limit:110},{grade:4,name:'랜덤과자',limit:140},{grade:5,name:'핫팩 2개',limit:190}];
   const GRADE_NAMES=['','1등급','2등급','3등급','4등급','5등급'];
   const GRADE_LABELS=['','1등급 (최상)','2등급','3등급','4등급','5등급 (최하)'];
   const MODE_LABELS={stock:'남은 수량 비례',grade:'등급 확률 고정'};
@@ -1372,7 +1372,7 @@
   });
   $('adminLock').addEventListener('click',()=>Shared.setKey(''));
   $('adminReset').addEventListener('click',async()=>{
-    if(!confirm('행사 재고를 초기화할까요?\n\n· 모든 경품의 지급 수량이 0으로 돌아가요.\n· 모든 룰렛의 당첨 기록이 지워져요.\n· 경품 목록과 총 수량은 그대로예요.'))return;
+    if(!confirm('행사 재고를 초기화할까요?\n\n· 모든 경품의 지급 수량이 0으로 돌아가요.\n· 모든 룰렛의 당첨 기록이 지워져요.\n· 경품 목록과 총 수량은 기본 명단(보상명단.txt)으로 돌아가요.'))return;
     const button=$('adminReset');button.disabled=true;
     try{await Shared.adminRequest('reset-stock',{method:'POST',body:{},timeoutMs:6000});showWarning('✓ 행사 재고를 초기화했어요. 모든 룰렛에 적용됩니다.');}
     catch(e){showWarning('초기화하지 못했어요: '+e.message);}

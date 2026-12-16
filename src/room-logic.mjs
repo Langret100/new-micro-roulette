@@ -154,23 +154,86 @@ export function replaceAll(state, body) {
 }
 
 /** First screen to open an empty room seeds it from 보상명단.txt — only once. */
-export function initialize(state, body) {
+export function initialize(state, body, standardRows) {
   if (state.initialized) return { ok: false, error: 'already', message: '이미 명단이 있는 방입니다.' };
   let normalized;
   try { normalized = Stock.normalizeInventory(body?.rows); } catch (e) { throw new RoomError('invalid', e.message); }
   state.inventory = normalized;
+  // A room made now already has the current 보상명단.txt version: only a later file change
+  // (a new deploy) brings a new list over. Rooms made with their own list keep it.
+  if (Array.isArray(standardRows) && standardRows.length) state.standardStamp = standardStamp(standardRows);
   state.source = text(body?.source, 40) || '기본 TXT';
   state.initialized = true;
   touch(state);
   return { ok: true };
 }
 
-/** Start the event over: same prizes and quantities, nothing given out, no records. */
-export function resetStock(state) {
+/**
+ * Start the event over: the standard list (보상명단.txt) with nothing given out, no records.
+ * standardRows = the parsed 보상명단.txt. A prize with the same name keeps its id,
+ * so wheels that show it stay valid. Without standardRows, only the counts are cleared.
+ */
+export function resetStock(state, standardRows) {
+  if (Array.isArray(standardRows) && standardRows.length) {
+    let normalized;
+    try { normalized = Stock.normalizeInventory(standardRows); } catch (e) { throw new RoomError('invalid', e.message); }
+    normalized.forEach(row => {
+      const same = state.inventory.find(r => r.name === row.name);
+      if (same && !normalized.some(r => r !== row && r.id === same.id)) row.id = same.id;
+    });
+    state.inventory = normalized;
+    state.source = '기본 명단(보상명단.txt)';
+    state.standardStamp = standardStamp(normalized);
+  }
   state.inventory.forEach(row => { row.issued = 0; });
   state.history = [];
   touch(state);
   return { ok: true };
+}
+
+/** Short fingerprint of the standard list, so the room knows which version it already applied. */
+export function standardStamp(rows) {
+  const textForm = rows.map(r => `${r.grade}|${r.name}|${r.limit === null ? '' : r.limit}`).join('\n');
+  let h = 0x811c9dc5;
+  for (let i = 0; i < textForm.length; i++) { h ^= textForm.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  return 'std-' + h.toString(16).padStart(8, '0');
+}
+
+/**
+ * When a new 보상명단.txt is deployed (through GitHub), bring the room's prize list
+ * to it once: names, grades and total quantities follow the file, while what was
+ * already given out (issued counts) and the records stay. A prize is matched by
+ * name, otherwise by grade. Operator edits made after this stay until the file changes again.
+ * Returns true when the room changed.
+ */
+export function syncStandard(state, standardRows) {
+  if (!Array.isArray(standardRows) || !standardRows.length) return false;
+  let normalized;
+  try { normalized = Stock.normalizeInventory(standardRows); } catch (_) { return false; }
+  const stamp = standardStamp(normalized);
+  if (!state.initialized || state.standardStamp === stamp) return false;
+  const unused = state.inventory.slice();
+  const take = row => { unused.splice(unused.indexOf(row), 1); return row; };
+  const matches = normalized.map(row => {
+    const byName = unused.find(r => r.name === row.name);
+    return byName ? take(byName) : null;
+  });
+  normalized.forEach((row, i) => {
+    if (matches[i]) return;
+    const sameGrade = unused.filter(r => r.grade === row.grade);
+    if (sameGrade.length === 1 && normalized.filter((x, j) => !matches[j] && x.grade === row.grade).length === 1) matches[i] = take(sameGrade[0]);
+  });
+  normalized.forEach((row, i) => {
+    const old = matches[i];
+    if (!old) return;
+    row.id = old.id;
+    row.issued = Math.min(Stock.MAX_STOCK, old.issued || 0);
+  });
+  state.inventory = normalized;
+  state.standardStamp = stamp;
+  state.source = '기본 명단(보상명단.txt)';
+  touch(state);
+  return true;
 }
 
 export function clearHistory(state) {
